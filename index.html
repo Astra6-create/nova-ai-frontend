@@ -469,7 +469,12 @@ async function sendMessage() {
       headers: {
         "Content-Type": "application/json"
       },
-      body: JSON.stringify({ message: text })
+      body: JSON.stringify({
+  messages: chat.messages.map(message => ({
+    role: message.role,
+    content: message.text
+  }))
+})
     });
 
     const data = await response.json();
