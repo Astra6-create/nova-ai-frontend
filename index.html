@@ -519,7 +519,7 @@ async function sendMessage() {
   }
 
   const chat = chats.find(c => c.id === currentId);
-
+captureMemory(text);
   chat.messages.push({ role: "user", text });
   addBubble("user", text);
   save();
