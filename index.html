@@ -483,11 +483,12 @@ async function sendMessage() {
       headers: {
         "Content-Type": "application/json"
       },
-      body: JSON.stringify({
+ body: JSON.stringify({
   messages: chat.messages.map(message => ({
     role: message.role,
     content: message.text
-  }))
+  })),
+  memories: novaMemories
 })
     });
 
