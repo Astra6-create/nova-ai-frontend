@@ -1,0 +1,519 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Nova AI</title>
+
+<style>
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background: #100d1c;
+  color: white;
+  height: 100vh;
+  overflow: hidden;
+}
+
+.app {
+  height: 100vh;
+  display: flex;
+  background: radial-gradient(circle at top right, #30204b, #100d1c 55%);
+}
+
+.sidebar {
+  width: 270px;
+  background: #171323;
+  border-right: 1px solid #302840;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  z-index: 5;
+  transition: transform .25s ease;
+}
+
+.brand {
+  font-size: 25px;
+  font-weight: 800;
+  margin-bottom: 25px;
+  color: #c7a6ff;
+}
+
+.new-chat {
+  padding: 13px;
+  border: 1px solid #55406f;
+  background: #291d3b;
+  color: white;
+  border-radius: 12px;
+  font-size: 15px;
+  cursor: pointer;
+  margin-bottom: 25px;
+}
+
+.history-title {
+  color: #998ba9;
+  font-size: 12px;
+  margin-bottom: 12px;
+}
+
+.history {
+  overflow-y: auto;
+}
+
+.history-item {
+  padding: 12px;
+  border-radius: 9px;
+  cursor: pointer;
+  color: #d8cfe4;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 14px;
+}
+
+.history-item:hover,
+.history-item.active {
+  background: #302342;
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.topbar {
+  height: 62px;
+  display: flex;
+  align-items: center;
+  padding: 0 17px;
+  gap: 15px;
+  border-bottom: 1px solid #302840;
+}
+
+.menu {
+  font-size: 24px;
+  background: none;
+  color: white;
+  border: none;
+  cursor: pointer;
+}
+
+.top-name {
+  font-weight: 700;
+  font-size: 17px;
+}
+
+.status {
+  margin-left: auto;
+  color: #a99ab9;
+  font-size: 12px;
+}
+
+.chat {
+  flex: 1;
+  overflow-y: auto;
+  padding: 22px 16px;
+  scroll-behavior: smooth;
+}
+
+.welcome {
+  text-align: center;
+  max-width: 550px;
+  margin: 90px auto 20px;
+}
+
+.logo {
+  font-size: 48px;
+  color: #c49aff;
+  margin-bottom: 12px;
+}
+
+.welcome h1 {
+  font-size: 29px;
+  margin: 8px 0;
+}
+
+.welcome p {
+  color: #a99bb9;
+  line-height: 1.5;
+}
+
+.suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 9px;
+  margin-top: 24px;
+}
+
+.suggestion {
+  border: 1px solid #4a385e;
+  background: #21182e;
+  color: #e2d5f3;
+  padding: 11px 13px;
+  border-radius: 12px;
+  cursor: pointer;
+}
+
+.message {
+  max-width: 800px;
+  margin: 0 auto 20px;
+  display: flex;
+  gap: 11px;
+  line-height: 1.6;
+}
+
+.avatar {
+  flex-shrink: 0;
+  width: 31px;
+  height: 31px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #38254d;
+  color: #d5b5ff;
+  font-size: 14px;
+}
+
+.message-content {
+  padding: 10px 14px;
+  border-radius: 13px;
+  background: #211a2e;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.user .message-content {
+  background: #483061;
+}
+
+.typing {
+  max-width: 800px;
+  margin: 0 auto 18px;
+  color: #c7a6ff;
+  font-size: 14px;
+}
+
+.bottom {
+  padding: 12px 16px 20px;
+  border-top: 1px solid #302840;
+}
+
+.input-area {
+  max-width: 800px;
+  margin: auto;
+  display: flex;
+  align-items: center;
+  background: #211a2e;
+  border: 1px solid #59436f;
+  border-radius: 17px;
+  padding: 7px;
+}
+
+.input-area input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  color: white;
+  border: none;
+  outline: none;
+  padding: 12px;
+  font-size: 16px;
+}
+
+.input-area button {
+  background: #a77be8;
+  color: #160d22;
+  border: none;
+  border-radius: 12px;
+  padding: 12px 17px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.input-area button:disabled {
+  opacity: .5;
+}
+
+.footer-note {
+  text-align: center;
+  color: #82768f;
+  font-size: 11px;
+  margin-top: 10px;
+}
+
+.overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: #0009;
+  z-index: 4;
+}
+
+@media(max-width:650px) {
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    transform: translateX(-100%);
+  }
+
+  .sidebar.open {
+    transform: translateX(0);
+  }
+
+  .overlay.show {
+    display: block;
+  }
+
+  .welcome {
+    margin-top: 65px;
+  }
+
+  .message {
+    font-size: 14px;
+  }
+}
+</style>
+</head>
+
+<body>
+<div class="app">
+
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">✦ Nova AI</div>
+    <button class="new-chat" onclick="newChat()">＋ New chat</button>
+    <div class="history-title">YOUR CHATS</div>
+    <div class="history" id="history"></div>
+  </aside>
+
+  <div class="overlay" id="overlay" onclick="toggleSidebar()"></div>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="menu" onclick="toggleSidebar()">☰</button>
+      <div class="top-name">✦ Nova</div>
+      <div class="status">AI Assistant</div>
+    </header>
+
+    <section class="chat" id="chat">
+      <div class="welcome" id="welcome">
+        <div class="logo">✦</div>
+        <h1>Hey, I'm Nova.</h1>
+        <p>Your personal AI assistant. Ask me anything, explore ideas, or just have a conversation.</p>
+
+        <div class="suggestions">
+          <button class="suggestion" onclick="suggest('Explain something interesting to me')">Explain something</button>
+          <button class="suggestion" onclick="suggest('Give me a creative idea')">Creative ideas</button>
+          <button class="suggestion" onclick="suggest('Tell me an interesting fact')">Interesting facts</button>
+        </div>
+      </div>
+
+      <div id="messages"></div>
+    </section>
+
+    <footer class="bottom">
+      <div class="input-area">
+        <input id="input" type="text" placeholder="Message Nova..." autocomplete="off">
+        <button id="send" onclick="sendMessage()">Send ↑</button>
+      </div>
+      <div class="footer-note">Nova AI can make mistakes. Check important information.</div>
+    </footer>
+  </main>
+</div>
+
+<script>
+const WORKER_URL =
+"https://jolly-hill-ad66.jfjwsc5dn4.workers.dev/";
+
+let chats = [];
+let currentId = null;
+let waiting = false;
+
+try {
+  chats = JSON.parse(localStorage.getItem("nova-v3")) || [];
+} catch {
+  chats = [];
+}
+
+function save() {
+  localStorage.setItem("nova-v3", JSON.stringify(chats));
+  renderHistory();
+}
+
+function toggleSidebar() {
+  document.getElementById("sidebar").classList.toggle("open");
+  document.getElementById("overlay").classList.toggle("show");
+}
+
+function closeSidebar() {
+  document.getElementById("sidebar").classList.remove("open");
+  document.getElementById("overlay").classList.remove("show");
+}
+
+function renderHistory() {
+  const history = document.getElementById("history");
+  history.innerHTML = "";
+
+  [...chats].reverse().forEach(chat => {
+    const item = document.createElement("div");
+    item.className = "history-item" +
+      (chat.id === currentId ? " active" : "");
+    item.textContent = chat.title || "New chat";
+    item.onclick = () => openChat(chat.id);
+    history.appendChild(item);
+  });
+}
+
+function newChat() {
+  currentId = null;
+  document.getElementById("messages").innerHTML = "";
+  document.getElementById("welcome").style.display = "block";
+  closeSidebar();
+  renderHistory();
+}
+
+function openChat(id) {
+  currentId = id;
+  const chat = chats.find(c => c.id === id);
+  if (!chat) return;
+
+  document.getElementById("welcome").style.display = "none";
+  document.getElementById("messages").innerHTML = "";
+
+  chat.messages.forEach(message => {
+    addBubble(message.role, message.text);
+  });
+
+  closeSidebar();
+  renderHistory();
+  scrollBottom();
+}
+
+function addBubble(role, text) {
+  const message = document.createElement("div");
+  message.className = "message " + role;
+
+  const avatar = document.createElement("div");
+  avatar.className = "avatar";
+  avatar.textContent = role === "user" ? "You" : "✦";
+
+  const content = document.createElement("div");
+  content.className = "message-content";
+  content.textContent = text;
+
+  message.appendChild(avatar);
+  message.appendChild(content);
+
+  document.getElementById("messages").appendChild(message);
+}
+
+function scrollBottom() {
+  const chat = document.getElementById("chat");
+  chat.scrollTop = chat.scrollHeight;
+}
+
+function suggest(text) {
+  document.getElementById("input").value = text;
+  sendMessage();
+}
+
+async function sendMessage() {
+  const input = document.getElementById("input");
+  const send = document.getElementById("send");
+  const text = input.value.trim();
+
+  if (!text || waiting) return;
+
+  input.value = "";
+  document.getElementById("welcome").style.display = "none";
+
+  if (!currentId) {
+    currentId = Date.now().toString();
+    chats.push({
+      id: currentId,
+      title: text.slice(0, 35),
+      messages: []
+    });
+  }
+
+  const chat = chats.find(c => c.id === currentId);
+
+  chat.messages.push({ role: "user", text });
+  addBubble("user", text);
+  save();
+
+  waiting = true;
+  input.disabled = true;
+  send.disabled = true;
+
+  const typing = document.createElement("div");
+  typing.className = "typing";
+  typing.textContent = "✦ Nova is thinking...";
+  document.getElementById("messages").appendChild(typing);
+  scrollBottom();
+
+  try {
+    const response = await fetch(WORKER_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ message: text })
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.error || "AI request failed.");
+    }
+
+    if (!data.reply) {
+      throw new Error("The AI server returned an empty response.");
+    }
+
+    chat.messages.push({
+      role: "assistant",
+      text: data.reply
+    });
+
+    addBubble("assistant", data.reply);
+
+  } catch (error) {
+    const errorMessage =
+      "I couldn't connect to my AI server. Please try again. (" +
+      error.message + ")";
+
+    chat.messages.push({
+      role: "assistant",
+      text: errorMessage
+    });
+
+    addBubble("assistant", errorMessage);
+
+  } finally {
+    typing.remove();
+    waiting = false;
+    input.disabled = false;
+    send.disabled = false;
+    save();
+    input.focus();
+    scrollBottom();
+  }
+}
+
+document.getElementById("input").addEventListener("keydown", event => {
+  if (event.key === "Enter") sendMessage();
+});
+
+renderHistory();
+</script>
+</body>
+</html>
