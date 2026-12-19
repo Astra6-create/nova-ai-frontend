@@ -339,7 +339,21 @@ const WORKER_URL =
 let chats = [];
 let currentId = null;
 let waiting = false;
+let novaMemories = [];
 
+try {
+  novaMemories =
+    JSON.parse(localStorage.getItem("nova-memories-v1")) || [];
+} catch {
+  novaMemories = [];
+}
+
+function saveMemories() {
+  localStorage.setItem(
+    "nova-memories-v1",
+    JSON.stringify(novaMemories)
+  );
+}
 try {
   chats = JSON.parse(localStorage.getItem("nova-v3")) || [];
 } catch {
