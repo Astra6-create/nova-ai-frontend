@@ -355,7 +355,54 @@ function saveMemories() {
   );
 }
 
-function captureMemory(text) {
+
+async function captureMemory(text) {
+  const message = text.trim();
+
+  if (!message || message.length < 5) return;
+
+  try {
+    const response = await fetch(WORKER_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        memoryExtraction: true,
+        message
+      })
+    });
+
+    if (!response.ok) return;
+
+    const data = await response.json();
+
+    if (!Array.isArray(data.memories)) return;
+
+    for (const memory of data.memories) {
+      if (typeof memory !== "string") continue;
+
+      const cleanMemory = memory.trim().slice(0, 200);
+
+      if (!cleanMemory) continue;
+
+      const exists = novaMemories.some(
+        saved => saved.toLowerCase() === cleanMemory.toLowerCase()
+      );
+
+      if (!exists) {
+        novaMemories.push(cleanMemory);
+      }
+    }
+
+    novaMemories = novaMemories.slice(-30);
+    saveMemories();
+
+  } catch (error) {
+    console.error("Nova memory extraction failed:", error);
+  }
+}
+
   const message = text.trim();
 
   // Only save statements that appear to contain useful,
@@ -519,7 +566,7 @@ async function sendMessage() {
   }
 
   const chat = chats.find(c => c.id === currentId);
-captureMemory(text);
+await captureMemory(text);
   chat.messages.push({ role: "user", text });
   addBubble("user", text);
   save();
