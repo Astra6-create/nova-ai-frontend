@@ -403,60 +403,7 @@ async function captureMemory(text) {
   }
 }
 
-  const message = text.trim();
 
-  // Only save statements that appear to contain useful,
-  // relatively stable preferences or project information.
-  const usefulPatterns = [
-    /\bmy favorite\b/i,
-    /\bi like\b/i,
-    /\bi love\b/i,
-    /\bi prefer\b/i,
-    /\bi'm building\b/i,
-    /\bi am building\b/i,
-    /\bi'm working on\b/i,
-    /\bi am working on\b/i,
-    /\bi want to learn\b/i,
-    /\bi use\b/i,
-    /\bi enjoy\b/i
-  ];
-
-  // Avoid automatically saving sensitive personal details.
-  const sensitivePatterns = [
-    /\bmedical\b/i,
-    /\bdiagnos(?:is|ed)\b/i,
-    /\bmedication\b/i,
-    /\bpassword\b/i,
-    /\bapi key\b/i,
-    /\bcredit card\b/i,
-    /\bsocial security\b/i
-  ];
-
-  if (!usefulPatterns.some(pattern => pattern.test(message))) {
-    return;
-  }
-
-  if (sensitivePatterns.some(pattern => pattern.test(message))) {
-    return;
-  }
-
-  const memory = message.slice(0, 200);
-
-  const alreadySaved = novaMemories.some(
-    saved => saved.toLowerCase() === memory.toLowerCase()
-  );
-
-  if (alreadySaved) return;
-
-  novaMemories.push(memory);
-
-  // Keep the most recent 30 memories.
-  if (novaMemories.length > 30) {
-    novaMemories = novaMemories.slice(-30);
-  }
-
-  saveMemories();
-}
 
 try {
   chats = JSON.parse(localStorage.getItem("nova-v3")) || [];
