@@ -564,7 +564,7 @@ await captureMemory(text);
     });
 
     addBubble("assistant", data.reply);
-
+speakText(data.reply);
   } catch (error) {
     const errorMessage =
       "I couldn't connect to my AI server. Please try again. (" +
@@ -591,7 +591,85 @@ await captureMemory(text);
 document.getElementById("input").addEventListener("keydown", event => {
   if (event.key === "Enter") sendMessage();
 });
+// NOVA VOICE SYSTEM
 
+let recognition = null;
+let isListening = false;
+let voiceReplyEnabled = false;
+
+function toggleVoice() {
+  const SpeechRecognition =
+    window.SpeechRecognition ||
+    window.webkitSpeechRecognition;
+
+  if (!SpeechRecognition) {
+    alert("Voice recognition is not supported in this browser.");
+    return;
+  }
+
+  if (!recognition) {
+    recognition = new SpeechRecognition();
+
+    recognition.lang = "en-US";
+    recognition.continuous = false;
+    recognition.interimResults = false;
+
+    recognition.onresult = event => {
+      const transcript =
+        event.results[0][0].transcript;
+
+      document.getElementById("input").value =
+        transcript;
+
+      sendMessage();
+    };
+
+    recognition.onerror = event => {
+      console.error("Voice error:", event.error);
+      isListening = false;
+      document.getElementById("mic").textContent = "🎙️";
+    };
+
+    recognition.onend = () => {
+      isListening = false;
+      document.getElementById("mic").textContent = "🎙️";
+    };
+  }
+
+  if (isListening) {
+    recognition.stop();
+    isListening = false;
+    document.getElementById("mic").textContent = "🎙️";
+    return;
+  }
+
+  try {
+    voiceReplyEnabled = true;
+    recognition.start();
+
+    isListening = true;
+    document.getElementById("mic").textContent = "⏹️";
+
+  } catch (error) {
+    console.error(error);
+    alert("Couldn't start the microphone. Check microphone permissions.");
+  }
+}
+
+function speakText(text) {
+  if (!voiceReplyEnabled) return;
+
+  if (!("speechSynthesis" in window)) return;
+
+  window.speechSynthesis.cancel();
+
+  const utterance = new SpeechSynthesisUtterance(text);
+
+  utterance.lang = "en-US";
+  utterance.rate = 1;
+
+  window.speechSynthesis.speak(utterance);
+}
 renderHistory();
 </script>
 </body>
