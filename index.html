@@ -329,7 +329,9 @@ body {
   <button id="mic" type="button" onclick="toggleVoice()">
     🎙️
   </button>
-
+<button id="testVoice" type="button" onclick="testNovaVoice()">
+  🔊 Test Voice
+</button>
   <button id="send" onclick="sendMessage()">Send ↑</button>
 </div>
       <div class="footer-note">Nova AI can make mistakes. Check important information.</div>
@@ -655,7 +657,25 @@ function toggleVoice() {
     alert("Couldn't start the microphone. Check microphone permissions.");
   }
 }
+function testNovaVoice() {
+  if (!("speechSynthesis" in window)) {
+    alert("Speech is not supported on this device.");
+    return;
+  }
 
+  const speech = new SpeechSynthesisUtterance(
+    "Hello! I am Nova. Can you hear me?"
+  );
+
+  speech.lang = "en-US";
+  speech.volume = 1;
+  speech.rate = 1;
+  speech.pitch = 1;
+
+  window.speechSynthesis.cancel();
+
+  window.speechSynthesis.speak(speech);
+}
 function speakText(text) {
   if (!voiceReplyEnabled) return;
 
