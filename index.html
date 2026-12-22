@@ -323,10 +323,15 @@ body {
     </section>
 
     <footer class="bottom">
-      <div class="input-area">
-        <input id="input" type="text" placeholder="Message Nova..." autocomplete="off">
-        <button id="send" onclick="sendMessage()">Send ↑</button>
-      </div>
+   <div class="input-area">
+  <input id="input" type="text" placeholder="Message Nova..." autocomplete="off">
+
+  <button id="mic" type="button" onclick="toggleVoice()">
+    🎙️
+  </button>
+
+  <button id="send" onclick="sendMessage()">Send ↑</button>
+</div>
       <div class="footer-note">Nova AI can make mistakes. Check important information.</div>
     </footer>
   </main>
