@@ -605,7 +605,7 @@ function toggleVoice() {
     window.webkitSpeechRecognition;
 
   if (!SpeechRecognition) {
-    alert("Voice recognition is not supported in this browser.");
+    alert("Voice recognition is not supported.");
     return;
   }
 
@@ -641,40 +641,22 @@ function toggleVoice() {
   if (isListening) {
     recognition.stop();
     isListening = false;
-    document.getElementById("mic").textContent = "🎙️";
     return;
   }
+
+  // Activate speech during the user's tap.
+  voiceReplyEnabled = true;
+
+  const activation = new SpeechSynthesisUtterance("");
+  window.speechSynthesis.speak(activation);
 
   try {
-    voiceReplyEnabled = true;
     recognition.start();
-
     isListening = true;
     document.getElementById("mic").textContent = "⏹️";
-
   } catch (error) {
     console.error(error);
-    alert("Couldn't start the microphone. Check microphone permissions.");
   }
-}
-function testNovaVoice() {
-  if (!("speechSynthesis" in window)) {
-    alert("Speech is not supported on this device.");
-    return;
-  }
-
-  const speech = new SpeechSynthesisUtterance(
-    "Hello! I am Nova. Can you hear me?"
-  );
-
-  speech.lang = "en-US";
-  speech.volume = 1;
-  speech.rate = 1;
-  speech.pitch = 1;
-
-  window.speechSynthesis.cancel();
-
-  window.speechSynthesis.speak(speech);
 }
 function speakText(text) {
   if (!voiceReplyEnabled) return;
