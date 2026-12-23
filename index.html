@@ -416,6 +416,7 @@ async function captureMemory(text) {
 
       if (!exists) {
         novaMemories.push(cleanMemory);
+        syncMemoryAdd(cleanMemory);
       }
     }
 
@@ -529,7 +530,7 @@ async function sendMessage() {
   const send = document.getElementById("send");
   const text = input.value.trim();
 
-  if (!text || waiting) return;
+  if ((!text && !selectedImage) || waiting) return;
 
   input.value = "";
   document.getElementById("welcome").style.display = "none";
@@ -538,7 +539,7 @@ async function sendMessage() {
     currentId = Date.now().toString();
     chats.push({
       id: currentId,
-      title: text.slice(0, 35),
+      title: (text || "Image message").slice(0, 35),
       messages: []
     });
   }
