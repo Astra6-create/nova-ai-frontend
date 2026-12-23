@@ -693,9 +693,12 @@ async function sendMessage() {
     addBubble("assistant", data.reply, null, null, data.sources || [], data.searchSuggestions || "");
 speakText(data.reply);
   } catch (error) {
-    const errorMessage =
-      "I couldn't connect to my AI server. Please try again. (" +
-      error.message + ")";
+    const detail = String(error.message || "Unknown error.");
+    const isResearchQuota = researchMode &&
+      /quota|resource_exhausted|rate.?limit|web research isn't available/i.test(detail);
+    const errorMessage = isResearchQuota
+      ? detail
+      : "I couldn't connect to my AI server. Please try again. (" + detail + ")";
 
     chat.messages.push({
       role: "assistant",
