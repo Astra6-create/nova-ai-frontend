@@ -497,7 +497,7 @@ function openChat(id) {
   document.getElementById("messages").innerHTML = "";
 
   chat.messages.forEach(message => {
-    addBubble(message.role, message.text, message.imageData || null, message.fileName || null, message.sources || []);
+    addBubble(message.role, message.text, message.imageData || null, message.fileName || null, message.sources || [], message.searchSuggestions || "");
   });
 
   closeSidebar();
@@ -505,7 +505,7 @@ function openChat(id) {
   scrollBottom();
 }
 
-function addBubble(role, text, imageData = null, fileName = null, sources = []) {
+function addBubble(role, text, imageData = null, fileName = null, sources = [], searchSuggestions = "") {
   const message = document.createElement("div");
   message.className = "message " + role;
 
@@ -529,23 +529,31 @@ function addBubble(role, text, imageData = null, fileName = null, sources = []) 
     fileLabel.style.cssText = "margin-top:7px;color:#d7c2f1;font-size:12px";
     content.appendChild(fileLabel);
   }
-  if (Array.isArray(sources) && sources.length) {
+  if ((Array.isArray(sources) && sources.length) || searchSuggestions) {
     const sourceBox = document.createElement("div");
     sourceBox.style.cssText = "margin-top:12px;padding-top:9px;border-top:1px solid #59436f;font-size:12px";
-    const heading = document.createElement("div");
-    heading.textContent = "Sources";
-    heading.style.cssText = "font-weight:700;margin-bottom:5px;color:#d7c2f1";
-    sourceBox.appendChild(heading);
-    sources.slice(0,8).forEach(source => {
-      if (!source || typeof source.url !== "string" || !source.url.startsWith("https://")) return;
-      const link = document.createElement("a");
-      link.href = source.url;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.textContent = source.title || source.url;
-      link.style.cssText = "display:block;color:#c7a6ff;overflow-wrap:anywhere;margin:4px 0";
-      sourceBox.appendChild(link);
-    });
+    if (Array.isArray(sources) && sources.length) {
+      const heading = document.createElement("div");
+      heading.textContent = "Sources";
+      heading.style.cssText = "font-weight:700;margin-bottom:5px;color:#d7c2f1";
+      sourceBox.appendChild(heading);
+      sources.slice(0,8).forEach(source => {
+        if (!source || typeof source.url !== "string" || !source.url.startsWith("https://")) return;
+        const link = document.createElement("a");
+        link.href = source.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = source.title || source.url;
+        link.style.cssText = "display:block;color:#c7a6ff;overflow-wrap:anywhere;margin:4px 0";
+        sourceBox.appendChild(link);
+      });
+    }
+    if (searchSuggestions) {
+      const note = document.createElement("div");
+      note.textContent = "Google Search suggestions: " + searchSuggestions;
+      note.style.cssText = "margin-top:7px;color:#a99bb9;overflow-wrap:anywhere";
+      sourceBox.appendChild(note);
+    }
     content.appendChild(sourceBox);
   }
 
@@ -665,10 +673,11 @@ async function sendMessage() {
     chat.messages.push({
       role: "assistant",
       text: data.reply,
-      sources: Array.isArray(data.sources) ? data.sources : []
+      sources: Array.isArray(data.sources) ? data.sources : [],
+      searchSuggestions: data.searchSuggestions || ""
     });
 
-    addBubble("assistant", data.reply, null, null, data.sources || []);
+    addBubble("assistant", data.reply, null, null, data.sources || [], data.searchSuggestions || "");
 speakText(data.reply);
   } catch (error) {
     const errorMessage =
