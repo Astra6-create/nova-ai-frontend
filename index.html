@@ -577,12 +577,18 @@ async function sendMessage() {
         "Content-Type": "application/json"
       },
  body: JSON.stringify({
-  messages: chat.messages.map(message => ({
-    role: message.role,
-    content: message.text
-  })),
-  memories: novaMemories
-})
+        messages: chat.messages.slice(-20).map(message => ({
+          role: message.role,
+          content: message.text || "",
+          ...(message.imageData ? {
+            image: {
+              mimeType: message.imageMimeType || "image/jpeg",
+              data: message.imageData.split(",")[1]
+            }
+          } : {})
+        })),
+        memories: novaMemories
+      })
     });
 
     const data = await response.json();
