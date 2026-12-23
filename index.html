@@ -452,7 +452,20 @@ try {
 }
 
 function save() {
-  localStorage.setItem("nova-v3", JSON.stringify(chats));
+  // Keep PDF bytes in memory for this session, but not in localStorage,
+  // whose quota is small on mobile browsers.
+  const storedChats = chats.map(chat => ({
+    ...chat,
+    messages: chat.messages.map(message => {
+      const storedMessage = { ...message };
+      if (storedMessage.fileDataUrl) {
+        delete storedMessage.fileDataUrl;
+        storedMessage.fileUnavailableAfterReload = true;
+      }
+      return storedMessage;
+    })
+  }));
+  localStorage.setItem("nova-v3", JSON.stringify(storedChats));
   renderHistory();
 }
 
@@ -497,7 +510,7 @@ function openChat(id) {
   document.getElementById("messages").innerHTML = "";
 
   chat.messages.forEach(message => {
-    addBubble(message.role, message.text, message.imageData || null, message.fileName || null, message.sources || [], message.searchSuggestions || "");
+    addBubble(message.role, message.text, message.imageData || null, message.fileName || null, message.sources || [], message.searchSuggestions || "", message.fileUnavailableAfterReload === true);
   });
 
   closeSidebar();
@@ -505,7 +518,7 @@ function openChat(id) {
   scrollBottom();
 }
 
-function addBubble(role, text, imageData = null, fileName = null, sources = [], searchSuggestions = "") {
+function addBubble(role, text, imageData = null, fileName = null, sources = [], searchSuggestions = "", fileUnavailable = false) {
   const message = document.createElement("div");
   message.className = "message " + role;
 
@@ -525,7 +538,7 @@ function addBubble(role, text, imageData = null, fileName = null, sources = [], 
   }
   if (fileName) {
     const fileLabel = document.createElement("div");
-    fileLabel.textContent = "📄 " + fileName;
+    fileLabel.textContent = "📄 " + fileName + (fileUnavailable ? " (re-attach after reload to discuss again)" : "");
     fileLabel.style.cssText = "margin-top:7px;color:#d7c2f1;font-size:12px";
     content.appendChild(fileLabel);
   }
