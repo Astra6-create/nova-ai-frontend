@@ -342,15 +342,12 @@ body {
     </section>
 
     <footer class="bottom">
+   <div id="imagePreview" style="display:none;max-width:800px;margin:0 auto 8px;color:#cdb7e8;font-size:12px"></div>
    <div class="input-area">
   <input id="input" type="text" placeholder="Message Nova..." autocomplete="off">
-
-  <button id="mic" type="button" onclick="toggleVoice()">
-    🎙️
-  </button>
-<button id="testVoice" type="button" onclick="testNovaVoice()">
-  🔊 Test Voice
-</button>
+  <input id="imageInput" type="file" accept="image/*" hidden onchange="handleImageSelection(event)">
+  <button id="attachImage" type="button" onclick="document.getElementById('imageInput').click()" title="Attach an image" style="padding:10px 12px">＋</button>
+  <button id="mic" type="button" onclick="toggleVoice()" title="Speak to Nova">🎙️</button>
   <button id="voiceReply" type="button" onclick="toggleVoiceReplies()" title="Turn spoken replies on or off">Voice off</button>
   <button id="send" onclick="sendMessage()">Send ↑</button>
 </div>
@@ -484,7 +481,7 @@ function openChat(id) {
   document.getElementById("messages").innerHTML = "";
 
   chat.messages.forEach(message => {
-    addBubble(message.role, message.text);
+    addBubble(message.role, message.text, message.imageData || null);
   });
 
   closeSidebar();
@@ -502,7 +499,14 @@ function addBubble(role, text) {
 
   const content = document.createElement("div");
   content.className = "message-content";
-  content.textContent = text;
+  if (text) content.textContent = text;
+  if (arguments.length > 2 && arguments[2]) {
+    const image = document.createElement("img");
+    image.src = arguments[2];
+    image.alt = "Image attached to this message";
+    image.style.cssText = "display:block;max-width:min(100%,420px);max-height:320px;object-fit:contain;border-radius:10px;margin-top:6px";
+    content.appendChild(image);
+  }
 
   message.appendChild(avatar);
   message.appendChild(content);
@@ -540,10 +544,19 @@ async function sendMessage() {
   }
 
   const chat = chats.find(c => c.id === currentId);
-  // Memory extraction runs in the background so it cannot delay Nova's reply.
-  chat.messages.push({ role: "user", text });
+  const imageData = selectedImage ? selectedImage.dataUrl : null;
+  const imageMimeType = selectedImage ? selectedImage.mimeType : null;
+  if (!text && !imageData) return;
+  const userMessage = { role: "user", text };
+  if (imageData) {
+    userMessage.imageData = imageData;
+    userMessage.imageMimeType = imageMimeType;
+  }
+  chat.messages.push(userMessage);
   captureMemory(text);
-  addBubble("user", text);
+  addBubble("user", text || " ", imageData);
+  selectedImage = null;
+  renderImagePreview();
   save();
 
   waiting = true;
@@ -731,12 +744,6 @@ function toggleVoiceReplies(){
   if(!voiceReplyEnabled&&"speechSynthesis"in window)window.speechSynthesis.cancel();
   updateVoiceButton();
 }
-function testNovaVoice(){
-  if(!("speechSynthesis"in window)){alert("Spoken audio is not supported in this browser.");return;}
-  voiceReplyEnabled=true;updateVoiceButton();window.speechSynthesis.cancel();
-  const utterance=new SpeechSynthesisUtterance("Hi, I'm Nova. My voice is working.");
-  utterance.lang="en-US";utterance.rate=0.9;utterance.pitch=1.05;window.speechSynthesis.speak(utterance);
-}
 function renderMemories(){
   const list=document.getElementById("memoryList");if(!list)return;list.innerHTML="";
   if(!novaMemories.length){const empty=document.createElement("div");empty.className="memory-empty";empty.textContent="No saved memories yet. You can add one below.";list.appendChild(empty);return;}
@@ -745,7 +752,7 @@ function renderMemories(){
     const label=document.createElement("span");label.textContent=memory;
     const remove=document.createElement("button");remove.type="button";remove.textContent="Delete";
     remove.setAttribute("aria-label","Delete memory "+(index+1));
-    remove.onclick=()=>{novaMemories.splice(index,1);saveMemories();renderMemories();};
+    remove.onclick=()=>{const removed=novaMemories[index];novaMemories.splice(index,1);saveMemories();syncMemoryDelete(removed);renderMemories();};
     row.append(label,remove);list.appendChild(row);
   });
 }
@@ -753,16 +760,105 @@ function openMemoryPanel(){renderMemories();document.getElementById("memoryPanel
 function closeMemoryPanel(){document.getElementById("memoryPanel").classList.remove("open");}
 function addMemory(){
   const input=document.getElementById("memoryInput");const value=input.value.trim().slice(0,200);if(!value)return;
-  if(!novaMemories.some(item=>item.toLowerCase()===value.toLowerCase())){novaMemories.push(value);novaMemories=novaMemories.slice(-30);saveMemories();}
+  if(!novaMemories.some(item=>item.toLowerCase()===value.toLowerCase())){novaMemories.push(value);novaMemories=novaMemories.slice(-30);saveMemories();syncMemoryAdd(value);}
   input.value="";renderMemories();
 }
 function clearMemories(){
   if(!novaMemories.length)return;if(!confirm("Delete all saved memories from this device?"))return;
-  novaMemories=[];saveMemories();renderMemories();
+  novaMemories=[];saveMemories();syncMemoryClear();renderMemories();
 }
 document.getElementById("memoryInput").addEventListener("keydown",event=>{if(event.key==="Enter")addMemory();});
 updateVoiceButton();
 renderHistory();
+syncMemoriesFromServer();
+
+const NOVA_CLIENT_ID_KEY = "nova-client-id-v1";
+let novaClientId = localStorage.getItem(NOVA_CLIENT_ID_KEY);
+if (!novaClientId) {
+  novaClientId = (crypto.randomUUID ? crypto.randomUUID() : "nova-" + Date.now() + "-" + Math.random().toString(36).slice(2));
+  localStorage.setItem(NOVA_CLIENT_ID_KEY, novaClientId);
+}
+
+async function memoryRequest(action, extra = {}) {
+  const response = await fetch(WORKER_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ memoryAction: action, clientId: novaClientId, ...extra })
+  });
+  if (!response.ok) throw new Error("Memory sync failed.");
+  return response.json();
+}
+
+async function syncMemoriesFromServer() {
+  try {
+    const data = await memoryRequest("list");
+    const serverMemories = Array.isArray(data.memories) ? data.memories : [];
+    if (serverMemories.length === 0 && novaMemories.length) {
+      for (const memory of novaMemories) await memoryRequest("add", { memory });
+    } else {
+      novaMemories = serverMemories.slice(-30);
+      saveMemories();
+      renderMemories();
+    }
+  } catch (error) {
+    console.warn("Nova server memory is unavailable; using this device's saved memories.", error);
+  }
+}
+async function syncMemoryAdd(memory) {
+  try { await memoryRequest("add", { memory }); }
+  catch (error) { console.warn("Could not sync memory to server.", error); }
+}
+async function syncMemoryDelete(memory) {
+  try { await memoryRequest("delete", { memory }); }
+  catch (error) { console.warn("Could not delete server memory.", error); }
+}
+async function syncMemoryClear() {
+  try { await memoryRequest("clear"); }
+  catch (error) { console.warn("Could not clear server memories.", error); }
+}
+
+let selectedImage = null;
+function renderImagePreview() {
+  const preview = document.getElementById("imagePreview");
+  if (!preview) return;
+  preview.innerHTML = "";
+  if (!selectedImage) { preview.style.display = "none"; return; }
+  preview.style.display = "block";
+  const label = document.createElement("span");
+  label.textContent = "Image attached: " + selectedImage.name + " ";
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.textContent = "Remove";
+  remove.style.cssText = "background:#342447;color:#eee4fa;border:1px solid #614a79;border-radius:7px;padding:4px 8px";
+  remove.onclick = () => { selectedImage = null; document.getElementById("imageInput").value = ""; renderImagePreview(); };
+  preview.append(label, remove);
+}
+function handleImageSelection(event) {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+  if (!file.type.startsWith("image/")) { alert("Please choose an image file."); event.target.value = ""; return; }
+  if (file.size > 12 * 1024 * 1024) { alert("Choose an image smaller than 12 MB."); event.target.value = ""; return; }
+  const reader = new FileReader();
+  reader.onload = () => {
+    const source = new Image();
+    source.onload = () => {
+      const scale = Math.min(1, 1400 / Math.max(source.width, source.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(source.width * scale));
+      canvas.height = Math.max(1, Math.round(source.height * scale));
+      canvas.getContext("2d").drawImage(source, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
+      if (dataUrl.length > 2_500_000) { alert("That image is still too large. Please choose a smaller image."); event.target.value = ""; return; }
+      selectedImage = { dataUrl, mimeType: "image/jpeg", name: file.name };
+      renderImagePreview();
+    };
+    source.onerror = () => alert("Nova couldn't read that image. Try another one.");
+    source.src = reader.result;
+  };
+  reader.onerror = () => alert("Nova couldn't load that image. Try again.");
+  reader.readAsDataURL(file);
+}
+
 </script>
 </body>
 </html>
