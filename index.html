@@ -321,7 +321,8 @@ body {
     <header class="topbar">
       <button class="menu" onclick="toggleSidebar()">☰</button>
       <div class="top-name">✦ Nova</div>
-      <button class="new-chat" style="margin:0 0 0 auto;padding:8px 11px;font-size:13px" onclick="openMemoryPanel()">Memory</button>
+      <button class="new-chat" id="researchToggle" style="margin:0 0 0 auto;padding:8px 11px;font-size:13px" onclick="toggleResearchMode()">Research off</button>
+      <button class="new-chat" style="margin:0;padding:8px 11px;font-size:13px" onclick="openMemoryPanel()">Memory</button>
       <div class="status">AI Assistant</div>
     </header>
 
@@ -346,7 +347,9 @@ body {
    <div class="input-area">
   <input id="input" type="text" placeholder="Message Nova..." autocomplete="off">
   <input id="imageInput" type="file" accept="image/*" hidden onchange="handleImageSelection(event)">
+  <input id="fileInput" type="file" accept=".pdf,.txt,.md,.csv,application/pdf,text/plain,text/markdown,text/csv" hidden onchange="handleFileSelection(event)">
   <button id="attachImage" type="button" onclick="document.getElementById('imageInput').click()" title="Attach an image" style="padding:10px 12px">＋</button>
+  <button id="attachFile" type="button" onclick="document.getElementById('fileInput').click()" title="Attach a PDF or text document" style="padding:10px 12px">📄</button>
   <button id="mic" type="button" onclick="toggleVoice()" title="Speak to Nova">🎙️</button>
   <button id="voiceReply" type="button" onclick="toggleVoiceReplies()" title="Turn spoken replies on or off">Voice off</button>
   <button id="send" onclick="sendMessage()">Send ↑</button>
@@ -364,6 +367,18 @@ let chats = [];
 let currentId = null;
 let waiting = false;
 let novaMemories = [];
+let researchMode = false;
+let selectedFile = null;
+
+function toggleResearchMode() {
+  researchMode = !researchMode;
+  const button = document.getElementById("researchToggle");
+  button.textContent = researchMode ? "Research on" : "Research off";
+  button.classList.toggle("voice-active", researchMode);
+  button.title = researchMode
+    ? "Web research is enabled for the next message"
+    : "Turn on to ask Nova to research the web";
+}
 
 try {
   novaMemories =
@@ -437,7 +452,20 @@ try {
 }
 
 function save() {
-  localStorage.setItem("nova-v3", JSON.stringify(chats));
+  // Keep PDF bytes in memory for this session, but not in localStorage,
+  // whose quota is small on mobile browsers.
+  const storedChats = chats.map(chat => ({
+    ...chat,
+    messages: chat.messages.map(message => {
+      const storedMessage = { ...message };
+      if (storedMessage.fileDataUrl) {
+        delete storedMessage.fileDataUrl;
+        storedMessage.fileUnavailableAfterReload = true;
+      }
+      return storedMessage;
+    })
+  }));
+  localStorage.setItem("nova-v3", JSON.stringify(storedChats));
   renderHistory();
 }
 
@@ -482,7 +510,7 @@ function openChat(id) {
   document.getElementById("messages").innerHTML = "";
 
   chat.messages.forEach(message => {
-    addBubble(message.role, message.text, message.imageData || null);
+    addBubble(message.role, message.text, message.imageData || null, message.fileName || null, message.sources || [], message.searchSuggestions || "", message.fileUnavailableAfterReload === true);
   });
 
   closeSidebar();
@@ -490,7 +518,7 @@ function openChat(id) {
   scrollBottom();
 }
 
-function addBubble(role, text) {
+function addBubble(role, text, imageData = null, fileName = null, sources = [], searchSuggestions = "", fileUnavailable = false) {
   const message = document.createElement("div");
   message.className = "message " + role;
 
@@ -501,12 +529,45 @@ function addBubble(role, text) {
   const content = document.createElement("div");
   content.className = "message-content";
   if (text) content.textContent = text;
-  if (arguments.length > 2 && arguments[2]) {
+  if (imageData) {
     const image = document.createElement("img");
-    image.src = arguments[2];
+    image.src = imageData;
     image.alt = "Image attached to this message";
     image.style.cssText = "display:block;max-width:min(100%,420px);max-height:320px;object-fit:contain;border-radius:10px;margin-top:6px";
     content.appendChild(image);
+  }
+  if (fileName) {
+    const fileLabel = document.createElement("div");
+    fileLabel.textContent = "📄 " + fileName + (fileUnavailable ? " (re-attach after reload to discuss again)" : "");
+    fileLabel.style.cssText = "margin-top:7px;color:#d7c2f1;font-size:12px";
+    content.appendChild(fileLabel);
+  }
+  if ((Array.isArray(sources) && sources.length) || searchSuggestions) {
+    const sourceBox = document.createElement("div");
+    sourceBox.style.cssText = "margin-top:12px;padding-top:9px;border-top:1px solid #59436f;font-size:12px";
+    if (Array.isArray(sources) && sources.length) {
+      const heading = document.createElement("div");
+      heading.textContent = "Sources";
+      heading.style.cssText = "font-weight:700;margin-bottom:5px;color:#d7c2f1";
+      sourceBox.appendChild(heading);
+      sources.slice(0,8).forEach(source => {
+        if (!source || typeof source.url !== "string" || !source.url.startsWith("https://")) return;
+        const link = document.createElement("a");
+        link.href = source.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = source.title || source.url;
+        link.style.cssText = "display:block;color:#c7a6ff;overflow-wrap:anywhere;margin:4px 0";
+        sourceBox.appendChild(link);
+      });
+    }
+    if (searchSuggestions) {
+      const note = document.createElement("div");
+      note.textContent = "Google Search suggestions: " + searchSuggestions;
+      note.style.cssText = "margin-top:7px;color:#a99bb9;overflow-wrap:anywhere";
+      sourceBox.appendChild(note);
+    }
+    content.appendChild(sourceBox);
   }
 
   message.appendChild(avatar);
@@ -530,7 +591,7 @@ async function sendMessage() {
   const send = document.getElementById("send");
   const text = input.value.trim();
 
-  if ((!text && !selectedImage) || waiting) return;
+  if ((!text && !selectedImage && !selectedFile) || waiting) return;
 
   input.value = "";
   document.getElementById("welcome").style.display = "none";
@@ -547,16 +608,27 @@ async function sendMessage() {
   const chat = chats.find(c => c.id === currentId);
   const imageData = selectedImage ? selectedImage.dataUrl : null;
   const imageMimeType = selectedImage ? selectedImage.mimeType : null;
-  if (!text && !imageData) return;
+  const file = selectedFile;
+  if (!text && !imageData && !file) return;
   const userMessage = { role: "user", text };
   if (imageData) {
     userMessage.imageData = imageData;
     userMessage.imageMimeType = imageMimeType;
   }
+  if (file) {
+    userMessage.fileName = file.name;
+    if (file.dataUrl) {
+      userMessage.fileDataUrl = file.dataUrl;
+      userMessage.fileMimeType = file.mimeType;
+    }
+    if (file.text) userMessage.fileText = file.text;
+  }
   chat.messages.push(userMessage);
   captureMemory(text);
-  addBubble("user", text || " ", imageData);
+  addBubble("user", text || " ", imageData, file ? file.name : null);
   selectedImage = null;
+  selectedFile = null;
+  document.getElementById("fileInput").value = "";
   renderImagePreview();
   save();
 
@@ -585,9 +657,19 @@ async function sendMessage() {
               mimeType: message.imageMimeType || "image/jpeg",
               data: message.imageData.split(",")[1]
             }
+          } : {}),
+          ...(message.fileDataUrl ? {
+            file: {
+              mimeType: message.fileMimeType || "application/pdf",
+              data: message.fileDataUrl.split(",")[1]
+            }
+          } : {}),
+          ...(message.fileText ? {
+            content: (message.text || "") + "\n\n[Attached document: " + (message.fileName || "document") + "]\n" + message.fileText
           } : {})
         })),
-        memories: novaMemories
+        memories: novaMemories,
+        researchMode
       })
     });
 
@@ -603,10 +685,12 @@ async function sendMessage() {
 
     chat.messages.push({
       role: "assistant",
-      text: data.reply
+      text: data.reply,
+      sources: Array.isArray(data.sources) ? data.sources : [],
+      searchSuggestions: data.searchSuggestions || ""
     });
 
-    addBubble("assistant", data.reply);
+    addBubble("assistant", data.reply, null, null, data.sources || [], data.searchSuggestions || "");
 speakText(data.reply);
   } catch (error) {
     const errorMessage =
@@ -828,16 +912,31 @@ function renderImagePreview() {
   const preview = document.getElementById("imagePreview");
   if (!preview) return;
   preview.innerHTML = "";
-  if (!selectedImage) { preview.style.display = "none"; return; }
+  if (!selectedImage && !selectedFile) { preview.style.display = "none"; return; }
   preview.style.display = "block";
-  const label = document.createElement("span");
-  label.textContent = "Image attached: " + selectedImage.name + " ";
-  const remove = document.createElement("button");
-  remove.type = "button";
-  remove.textContent = "Remove";
-  remove.style.cssText = "background:#342447;color:#eee4fa;border:1px solid #614a79;border-radius:7px;padding:4px 8px";
-  remove.onclick = () => { selectedImage = null; document.getElementById("imageInput").value = ""; renderImagePreview(); };
-  preview.append(label, remove);
+  const addPreviewRow = (labelText, removeAction) => {
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;align-items:center;gap:8px;margin:4px 0";
+    const label = document.createElement("span");
+    label.textContent = labelText;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Remove";
+    remove.style.cssText = "background:#342447;color:#eee4fa;border:1px solid #614a79;border-radius:7px;padding:4px 8px";
+    remove.onclick = removeAction;
+    row.append(label, remove);
+    preview.appendChild(row);
+  };
+  if (selectedImage) addPreviewRow("Image: " + selectedImage.name, () => {
+    selectedImage = null;
+    document.getElementById("imageInput").value = "";
+    renderImagePreview();
+  });
+  if (selectedFile) addPreviewRow("Document: " + selectedFile.name, () => {
+    selectedFile = null;
+    document.getElementById("fileInput").value = "";
+    renderImagePreview();
+  });
 }
 function handleImageSelection(event) {
   const file = event.target.files && event.target.files[0];
@@ -863,6 +962,40 @@ function handleImageSelection(event) {
   };
   reader.onerror = () => alert("Nova couldn't load that image. Try again.");
   reader.readAsDataURL(file);
+}
+
+
+function handleFileSelection(event) {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+  const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+  const isText = /\.(txt|md|csv)$/i.test(file.name) || ["text/plain","text/markdown","text/csv"].includes(file.type);
+  if (!isPdf && !isText) {
+    alert("Choose a PDF, TXT, MD, or CSV document.");
+    event.target.value = "";
+    return;
+  }
+  const maxBytes = isPdf ? 8 * 1024 * 1024 : 1 * 1024 * 1024;
+  if (file.size > maxBytes) {
+    alert(isPdf ? "Choose a PDF smaller than 8 MB." : "Choose a text document smaller than 1 MB.");
+    event.target.value = "";
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    if (isPdf) {
+      selectedFile = { name: file.name, mimeType: "application/pdf", dataUrl: reader.result };
+    } else {
+      selectedFile = { name: file.name, text: String(reader.result || "").slice(0, 30000) };
+    }
+    renderImagePreview();
+  };
+  reader.onerror = () => {
+    alert("Nova couldn't read that document. Try another file.");
+    event.target.value = "";
+  };
+  if (isPdf) reader.readAsDataURL(file);
+  else reader.readAsText(file);
 }
 
 syncMemoriesFromServer();
