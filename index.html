@@ -667,6 +667,7 @@ function toggleVoice() {
 
   // Activate speech during the user's tap.
   voiceReplyEnabled = true;
+  updateVoiceButton();
 
   const activation = new SpeechSynthesisUtterance("");
   window.speechSynthesis.speak(activation);
