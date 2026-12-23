@@ -658,7 +658,8 @@ async function sendMessage() {
   }
 
   const chat = chats.find(c => c.id === currentId);
-await captureMemory(text);
+// Save memories in the background so memory extraction never delays the reply.
+  void captureMemory(text);
   chat.messages.push({ role: "user", text });
   addBubble("user", text);
   save();
@@ -869,8 +870,10 @@ function toggleVoice() {
     return;
   }
 
-  // Activate speech during the user's tap.
+  // Activate speech during the user's tap and keep the preference.
   voiceReplyEnabled = true;
+  localStorage.setItem("nova-voice-replies", "on");
+  updateVoiceToggle();
 
   const activation = new SpeechSynthesisUtterance("");
   window.speechSynthesis.speak(activation);
