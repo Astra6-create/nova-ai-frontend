@@ -246,6 +246,15 @@ body {
   opacity: .5;
 }
 
+ .memory-panel{display:none;position:fixed;inset:0;z-index:20;background:#080610c9;padding:18px;align-items:center;justify-content:center}
+.memory-panel.open{display:flex}.memory-card{width:min(100%,520px);max-height:82vh;overflow-y:auto;background:#1b1427;border:1px solid #59436f;border-radius:18px;padding:18px;box-shadow:0 18px 60px #0008}
+.memory-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.memory-head h2{margin:0;color:#d4b7ff;font-size:20px}
+.memory-help{color:#a99bb9;font-size:13px;line-height:1.45}.memory-list{display:grid;gap:8px;margin:14px 0}
+.memory-row{display:flex;align-items:center;gap:10px;padding:10px;border:1px solid #3d2d50;border-radius:10px;background:#241a32}
+.memory-row span{flex:1;overflow-wrap:anywhere;font-size:14px}.memory-row button,.memory-actions button,.memory-head button{border:1px solid #614a79;background:#342447;color:#eee4fa;border-radius:9px;padding:8px 10px;cursor:pointer}
+.memory-empty{color:#a99bb9;font-size:14px;padding:12px 0}.memory-add{display:flex;gap:8px;margin-top:12px}
+.memory-add input{flex:1;min-width:0;background:#100d1c;border:1px solid #59436f;border-radius:9px;color:white;padding:10px;font-size:14px}
+.memory-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}.voice-active{background:#684a91!important;color:white!important}
 .footer-note {
   text-align: center;
   color: #82768f;
@@ -298,11 +307,21 @@ body {
   </aside>
 
   <div class="overlay" id="overlay" onclick="toggleSidebar()"></div>
+  <div class="memory-panel" id="memoryPanel" onclick="if(event.target===this)closeMemoryPanel()">
+    <section class="memory-card" role="dialog" aria-modal="true" aria-labelledby="memoryTitle">
+      <div class="memory-head"><h2 id="memoryTitle">✦ Nova memories</h2><button type="button" onclick="closeMemoryPanel()" aria-label="Close memory panel">✕</button></div>
+      <p class="memory-help">These are saved on this device and shared with Nova when you chat. Review them and remove anything you no longer want saved.</p>
+      <div class="memory-list" id="memoryList"></div>
+      <div class="memory-add"><input id="memoryInput" type="text" maxlength="200" placeholder="Add a memory..."><button type="button" onclick="addMemory()">Add</button></div>
+      <div class="memory-actions"><button type="button" onclick="clearMemories()">Clear all</button><button type="button" onclick="closeMemoryPanel()">Done</button></div>
+    </section>
+  </div>
 
   <main class="main">
     <header class="topbar">
       <button class="menu" onclick="toggleSidebar()">☰</button>
       <div class="top-name">✦ Nova</div>
+      <button class="new-chat" style="margin:0 0 0 auto;padding:8px 11px;font-size:13px" onclick="openMemoryPanel()">Memory</button>
       <div class="status">AI Assistant</div>
     </header>
 
@@ -332,6 +351,7 @@ body {
 <button id="testVoice" type="button" onclick="testNovaVoice()">
   🔊 Test Voice
 </button>
+  <button id="voiceReply" type="button" onclick="toggleVoiceReplies()" title="Turn spoken replies on or off">Voice off</button>
   <button id="send" onclick="sendMessage()">Send ↑</button>
 </div>
       <div class="footer-note">Nova AI can make mistakes. Check important information.</div>
@@ -520,8 +540,9 @@ async function sendMessage() {
   }
 
   const chat = chats.find(c => c.id === currentId);
-await captureMemory(text);
+  // Memory extraction runs in the background so it cannot delay Nova's reply.
   chat.messages.push({ role: "user", text });
+  captureMemory(text);
   addBubble("user", text);
   save();
 
@@ -646,6 +667,7 @@ function toggleVoice() {
 
   // Activate speech during the user's tap.
   voiceReplyEnabled = true;
+  updateVoiceButton();
 
   const activation = new SpeechSynthesisUtterance("");
   window.speechSynthesis.speak(activation);
@@ -699,6 +721,47 @@ function speakText(text) {
   window.speechSynthesis.speak(utterance);
 }
 
+function updateVoiceButton(){
+  const button=document.getElementById("voiceReply");if(!button)return;
+  button.textContent=voiceReplyEnabled?"Voice on":"Voice off";
+  button.classList.toggle("voice-active",voiceReplyEnabled);
+}
+function toggleVoiceReplies(){
+  voiceReplyEnabled=!voiceReplyEnabled;
+  if(!voiceReplyEnabled&&"speechSynthesis"in window)window.speechSynthesis.cancel();
+  updateVoiceButton();
+}
+function testNovaVoice(){
+  if(!("speechSynthesis"in window)){alert("Spoken audio is not supported in this browser.");return;}
+  voiceReplyEnabled=true;updateVoiceButton();window.speechSynthesis.cancel();
+  const utterance=new SpeechSynthesisUtterance("Hi, I'm Nova. My voice is working.");
+  utterance.lang="en-US";utterance.rate=0.9;utterance.pitch=1.05;window.speechSynthesis.speak(utterance);
+}
+function renderMemories(){
+  const list=document.getElementById("memoryList");if(!list)return;list.innerHTML="";
+  if(!novaMemories.length){const empty=document.createElement("div");empty.className="memory-empty";empty.textContent="No saved memories yet. You can add one below.";list.appendChild(empty);return;}
+  novaMemories.forEach((memory,index)=>{
+    const row=document.createElement("div");row.className="memory-row";
+    const label=document.createElement("span");label.textContent=memory;
+    const remove=document.createElement("button");remove.type="button";remove.textContent="Delete";
+    remove.setAttribute("aria-label","Delete memory "+(index+1));
+    remove.onclick=()=>{novaMemories.splice(index,1);saveMemories();renderMemories();};
+    row.append(label,remove);list.appendChild(row);
+  });
+}
+function openMemoryPanel(){renderMemories();document.getElementById("memoryPanel").classList.add("open");}
+function closeMemoryPanel(){document.getElementById("memoryPanel").classList.remove("open");}
+function addMemory(){
+  const input=document.getElementById("memoryInput");const value=input.value.trim().slice(0,200);if(!value)return;
+  if(!novaMemories.some(item=>item.toLowerCase()===value.toLowerCase())){novaMemories.push(value);novaMemories=novaMemories.slice(-30);saveMemories();}
+  input.value="";renderMemories();
+}
+function clearMemories(){
+  if(!novaMemories.length)return;if(!confirm("Delete all saved memories from this device?"))return;
+  novaMemories=[];saveMemories();renderMemories();
+}
+document.getElementById("memoryInput").addEventListener("keydown",event=>{if(event.key==="Enter")addMemory();});
+updateVoiceButton();
 renderHistory();
 </script>
 </body>
