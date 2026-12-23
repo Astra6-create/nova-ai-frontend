@@ -777,7 +777,6 @@ function clearMemories(){
 document.getElementById("memoryInput").addEventListener("keydown",event=>{if(event.key==="Enter")addMemory();});
 updateVoiceButton();
 renderHistory();
-syncMemoriesFromServer();
 
 const NOVA_CLIENT_ID_KEY = "nova-client-id-v1";
 let novaClientId = localStorage.getItem(NOVA_CLIENT_ID_KEY);
@@ -865,6 +864,8 @@ function handleImageSelection(event) {
   reader.onerror = () => alert("Nova couldn't load that image. Try again.");
   reader.readAsDataURL(file);
 }
+
+syncMemoriesFromServer();
 
 </script>
 </body>
