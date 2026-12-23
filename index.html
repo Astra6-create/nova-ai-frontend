@@ -855,7 +855,7 @@ function handleImageSelection(event) {
       canvas.height = Math.max(1, Math.round(source.height * scale));
       canvas.getContext("2d").drawImage(source, 0, 0, canvas.width, canvas.height);
       const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
-      if (dataUrl.length > 2_500_000) { alert("That image is still too large. Please choose a smaller image."); event.target.value = ""; return; }
+      if (dataUrl.length > 1_000_000) { alert("That image is still too large. Please choose a smaller image."); event.target.value = ""; return; }
       selectedImage = { dataUrl, mimeType: "image/jpeg", name: file.name };
       renderImagePreview();
     };
