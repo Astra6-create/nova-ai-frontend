@@ -261,6 +261,127 @@ body {
   z-index: 4;
 }
 
+
+/* NOVA MEMORY DASHBOARD */
+.memory-open {
+  padding: 11px 13px;
+  border: 1px solid #49365f;
+  background: #21182e;
+  color: #e2d5f3;
+  border-radius: 11px;
+  cursor: pointer;
+  margin: 0 0 20px;
+  text-align: left;
+}
+.memory-modal {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: #080610cc;
+  padding: 18px;
+  align-items: center;
+  justify-content: center;
+}
+.memory-modal.show { display: flex; }
+.memory-panel {
+  width: min(560px, 100%);
+  max-height: min(720px, 88vh);
+  overflow-y: auto;
+  background: #1b1527;
+  border: 1px solid #59436f;
+  border-radius: 18px;
+  padding: 20px;
+  box-shadow: 0 20px 70px #0008;
+}
+.memory-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.memory-heading h2 { margin: 0; font-size: 21px; }
+.memory-close {
+  border: 0;
+  color: #eee;
+  background: #342744;
+  border-radius: 9px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+.memory-description {
+  color: #a99bb9;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.memory-list {
+  display: grid;
+  gap: 9px;
+  margin: 16px 0;
+}
+.memory-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: #261d34;
+  border: 1px solid #3b2d4b;
+  border-radius: 11px;
+  padding: 11px;
+  color: #e9e0f3;
+  overflow-wrap: anywhere;
+}
+.memory-delete {
+  flex-shrink: 0;
+  border: 1px solid #70475e;
+  background: #3a2231;
+  color: #ffd6e5;
+  border-radius: 8px;
+  padding: 7px 9px;
+  cursor: pointer;
+}
+.memory-add {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+.memory-add input {
+  flex: 1;
+  min-width: 0;
+  padding: 11px;
+  color: white;
+  background: #100d1c;
+  border: 1px solid #59436f;
+  border-radius: 10px;
+  font-size: 14px;
+}
+.memory-add button, .voice-toggle {
+  border: 0;
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: #a77be8;
+  color: #160d22;
+  font-weight: 700;
+  cursor: pointer;
+}
+.voice-toggle {
+  background: #352746;
+  color: #e8d8ff;
+  border: 1px solid #59436f;
+  white-space: nowrap;
+}
+.voice-toggle[aria-pressed="true"] {
+  background: #67439a;
+  color: white;
+}
+.memory-empty {
+  color: #a99bb9;
+  padding: 14px;
+  text-align: center;
+  border: 1px dashed #59436f;
+  border-radius: 10px;
+}
+
 @media(max-width:650px) {
   .sidebar {
     position: fixed;
@@ -293,6 +414,7 @@ body {
   <aside class="sidebar" id="sidebar">
     <div class="brand">✦ Nova AI</div>
     <button class="new-chat" onclick="newChat()">＋ New chat</button>
+    <button class="memory-open" onclick="openMemoryDashboard()">✦ Manage memories</button>
     <div class="history-title">YOUR CHATS</div>
     <div class="history" id="history"></div>
   </aside>
@@ -329,14 +451,30 @@ body {
   <button id="mic" type="button" onclick="toggleVoice()">
     🎙️
   </button>
-<button id="testVoice" type="button" onclick="testNovaVoice()">
-  🔊 Test Voice
-</button>
+<button id="voiceToggle" class="voice-toggle" type="button" onclick="toggleVoiceReplies()" aria-pressed="false">🔇 Voice off</button>
+  <button id="testVoice" type="button" onclick="testNovaVoice()">
+    🔊 Test Voice
+  </button>
   <button id="send" onclick="sendMessage()">Send ↑</button>
 </div>
       <div class="footer-note">Nova AI can make mistakes. Check important information.</div>
     </footer>
   </main>
+</div>
+
+<div class="memory-modal" id="memoryModal" role="dialog" aria-modal="true" aria-labelledby="memoryTitle" onclick="if(event.target===this)closeMemoryDashboard()">
+  <section class="memory-panel">
+    <div class="memory-heading">
+      <h2 id="memoryTitle">✦ Nova's memories</h2>
+      <button class="memory-close" onclick="closeMemoryDashboard()" aria-label="Close memories">Close</button>
+    </div>
+    <p class="memory-description">These are saved on this device. You can add or remove memories whenever you want.</p>
+    <div class="memory-list" id="memoryList"></div>
+    <form class="memory-add" onsubmit="addManualMemory(event)">
+      <input id="newMemoryInput" maxlength="200" placeholder="Add a memory..." aria-label="New memory">
+      <button type="submit">Add</button>
+    </form>
+  </section>
 </div>
 
 <script>
@@ -597,7 +735,94 @@ document.getElementById("input").addEventListener("keydown", event => {
 
 let recognition = null;
 let isListening = false;
-let voiceReplyEnabled = false;
+let voiceReplyEnabled = localStorage.getItem("nova-voice-replies") === "on";
+
+
+function updateVoiceToggle() {
+  const button = document.getElementById("voiceToggle");
+  if (!button) return;
+  button.textContent = voiceReplyEnabled ? "🔊 Voice on" : "🔇 Voice off";
+  button.setAttribute("aria-pressed", String(voiceReplyEnabled));
+}
+
+function toggleVoiceReplies() {
+  voiceReplyEnabled = !voiceReplyEnabled;
+  localStorage.setItem("nova-voice-replies", voiceReplyEnabled ? "on" : "off");
+  updateVoiceToggle();
+  if (!voiceReplyEnabled && "speechSynthesis" in window) {
+    window.speechSynthesis.cancel();
+  }
+}
+
+function testNovaVoice() {
+  if (!("speechSynthesis" in window)) {
+    alert("Text-to-speech isn't supported in this browser.");
+    return;
+  }
+  if (!voiceReplyEnabled) {
+    voiceReplyEnabled = true;
+    localStorage.setItem("nova-voice-replies", "on");
+    updateVoiceToggle();
+  }
+  speakText("Hey! I'm Nova. My voice is working.");
+}
+
+function renderMemoryDashboard() {
+  const list = document.getElementById("memoryList");
+  if (!list) return;
+  list.innerHTML = "";
+  if (!novaMemories.length) {
+    const empty = document.createElement("div");
+    empty.className = "memory-empty";
+    empty.textContent = "No saved memories yet.";
+    list.appendChild(empty);
+    return;
+  }
+  novaMemories.forEach((memory, index) => {
+    const entry = document.createElement("div");
+    entry.className = "memory-entry";
+    const content = document.createElement("span");
+    content.textContent = memory;
+    const remove = document.createElement("button");
+    remove.className = "memory-delete";
+    remove.type = "button";
+    remove.textContent = "Delete";
+    remove.setAttribute("aria-label", "Delete memory " + (index + 1));
+    remove.onclick = () => {
+      novaMemories.splice(index, 1);
+      saveMemories();
+      renderMemoryDashboard();
+    };
+    entry.append(content, remove);
+    list.appendChild(entry);
+  });
+}
+
+function openMemoryDashboard() {
+  renderMemoryDashboard();
+  document.getElementById("memoryModal").classList.add("show");
+  document.getElementById("newMemoryInput").focus();
+  closeSidebar();
+}
+
+function closeMemoryDashboard() {
+  document.getElementById("memoryModal").classList.remove("show");
+}
+
+function addManualMemory(event) {
+  event.preventDefault();
+  const input = document.getElementById("newMemoryInput");
+  const memory = input.value.trim();
+  if (!memory) return;
+  const exists = novaMemories.some(item => item.toLowerCase() === memory.toLowerCase());
+  if (!exists) {
+    novaMemories.push(memory.slice(0, 200));
+    novaMemories = novaMemories.slice(-30);
+    saveMemories();
+  }
+  input.value = "";
+  renderMemoryDashboard();
+}
 
 function toggleVoice() {
   const SpeechRecognition =
@@ -700,6 +925,7 @@ function speakText(text) {
 }
 
 renderHistory();
+updateVoiceToggle();
 </script>
 </body>
 </html>
