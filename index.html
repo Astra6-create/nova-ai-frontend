@@ -4,7 +4,12 @@
 <head>
 <link rel="icon" type="image/png" href="https://raw.githubusercontent.com/Astra6-create/nova-ai-frontend/main/51D75147-8442-421D-ACFE-79ACE1CD210B.png">
 
-<link rel="apple-touch-icon" href="https://raw.githubusercontent.com/Astra6-create/nova-ai-frontend/main/51D75147-8442-421D-ACFE-79ACE1CD210B.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#100d1c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Nova">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Nova AI</title>
@@ -315,6 +320,11 @@ body {
   .input-area #send { margin-left: auto; }
   .status { display: none; }
 }
+.app, body { height: 100dvh; }
+.side-actions { margin-top: auto; display: grid; gap: 8px; padding-top: 12px; }
+.side-actions .new-chat { margin: 0; }
+.memory-card label { display: block; margin: 14px 0; font-size: 14px; }
+.memory-card select { width: 100%; margin-top: 6px; padding: 10px; font-size: 16px; background: #100d1c; color: white; border: 1px solid #59436f; border-radius: 9px; }
 </style>
 </head>
 
@@ -327,6 +337,10 @@ body {
     <div class="history-title">YOUR CHATS</div>
     <input class="history-search" id="historySearch" type="search" placeholder="Search chats..." oninput="renderHistory()">
     <div class="history" id="history"></div>
+    <div class="side-actions">
+      <button class="new-chat" type="button" onclick="openStylePanel()">Personality</button>
+      <button class="new-chat" type="button" onclick="exportChats()">Export chats</button>
+    </div>
   </aside>
 
   <div class="overlay" id="overlay" onclick="toggleSidebar()"></div>
@@ -337,6 +351,19 @@ body {
       <div class="memory-list" id="memoryList"></div>
       <div class="memory-add"><input id="memoryInput" type="text" maxlength="200" placeholder="Add a memory..."><button type="button" onclick="addMemory()">Add</button></div>
       <div class="memory-actions"><button type="button" onclick="clearMemories()">Clear all</button><button type="button" onclick="closeMemoryPanel()">Done</button></div>
+    </section>
+  </div>
+
+  <div class="memory-panel" id="stylePanel" onclick="if(event.target===this)closeStylePanel()">
+    <section class="memory-card" role="dialog" aria-modal="true" aria-labelledby="styleTitle">
+      <div class="memory-head"><h2 id="styleTitle">✦ Personality</h2><button type="button" onclick="closeStylePanel()" aria-label="Close personality settings">✕</button></div>
+      <label>Tone
+        <select id="toneSelect" onchange="saveStyle()"><option value="default">Default (friendly)</option><option value="casual">Casual</option><option value="professional">Professional</option><option value="playful">Playful</option></select>
+      </label>
+      <label>Reply length
+        <select id="lengthSelect" onchange="saveStyle()"><option value="default">Default</option><option value="short">Short</option><option value="detailed">Detailed</option></select>
+      </label>
+      <div class="memory-actions"><button type="button" onclick="closeStylePanel()">Done</button></div>
     </section>
   </div>
 
@@ -391,6 +418,7 @@ let currentId = null;
 let waiting = false;
 let pendingChatId = null;
 let controller = null;
+let partialReply = "";
 let novaMemories = [];
 let researchMode = false;
 let selectedFile = null;
@@ -421,10 +449,17 @@ function saveMemories() {
 }
 
 
+// Only messages that seem to be about the user are checked for memories,
+// because each check uses one of the limited Gemini requests.
+function looksPersonal(text) {
+  const normal = text.replace(/’/g, "'");
+  return /\b(i'm|im|i am|i've|my|remember|call me)\b|\bi (\w+ )?(like|love|prefer|enjoy|hate|dislike|work|study|live|use|have|want|need|play|build|make)\b/i.test(normal);
+}
+
 async function captureMemory(text) {
   const message = text.trim();
 
-  if (!message || message.length < 5) return;
+  if (!message || !looksPersonal(message)) return;
 
   try {
     const response = await fetch(WORKER_URL, {
@@ -659,12 +694,23 @@ function renderChat() {
     }
     list.lastChild.querySelector(".message-content").appendChild(actions);
   });
-  if (waiting && pendingChatId === currentId) {
-    const typing = document.createElement("div");
-    typing.className = "typing";
-    typing.textContent = "✦ Nova is thinking...";
-    list.appendChild(typing);
+  if (waiting && pendingChatId === currentId) showPending();
+}
+
+function showPending() {
+  const list = document.getElementById("messages");
+  let pending = document.getElementById("pending");
+  if (pending) pending.remove();
+  if (partialReply) {
+    addBubble("assistant", partialReply);
+    pending = list.lastChild;
+  } else {
+    pending = document.createElement("div");
+    pending.className = "typing";
+    pending.textContent = "✦ Nova is thinking...";
+    list.appendChild(pending);
   }
+  pending.id = "pending";
 }
 
 function retry(chat) {
@@ -814,6 +860,43 @@ function handleSendButton() {
   else sendMessage();
 }
 
+function nearBottom() {
+  const view = document.getElementById("chat");
+  return view.scrollHeight - view.scrollTop - view.clientHeight < 80;
+}
+
+async function readStream(response, chat) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "", final = null, scheduled = false;
+  const draw = () => {
+    scheduled = false;
+    if (!waiting || currentId !== chat.id) return;
+    const follow = nearBottom();
+    showPending();
+    if (follow) document.getElementById("chat").scrollTo({ top: 1e9, behavior: "instant" });
+  };
+  while (true) {
+    const { done, value } = await reader.read();
+    buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = done ? "" : lines.pop();
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const event = JSON.parse(line);
+      if (event.error) throw new Error(event.error);
+      if (event.delta) {
+        partialReply += event.delta;
+        if (!scheduled) { scheduled = true; setTimeout(draw, 60); }
+      }
+      if (event.done) final = event;
+    }
+    if (done) break;
+  }
+  if (!final) throw new Error("The connection ended early.");
+  return { reply: partialReply, sources: final.sources, searchSuggestions: final.searchSuggestions };
+}
+
 async function requestReply(chat) {
   const input = document.getElementById("input");
   const send = document.getElementById("send");
@@ -821,6 +904,7 @@ async function requestReply(chat) {
   waiting = true;
   pendingChatId = chat.id;
   controller = new AbortController();
+  partialReply = "";
   input.disabled = true;
   send.textContent = "Stop ■";
   save();
@@ -855,12 +939,20 @@ async function requestReply(chat) {
           } : {})
         })),
         memories: novaMemories,
-        researchMode
+        researchMode,
+        style: novaStyle,
+        stream: true
       })
     });
 
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "AI request failed.");
+    let data;
+    const type = response.headers.get("Content-Type") || "";
+    if (response.ok && type.includes("ndjson")) {
+      data = await readStream(response, chat);
+    } else {
+      data = await response.json();
+      if (!response.ok) throw new Error(data.error || "AI request failed.");
+    }
     if (!data.reply) throw new Error("The AI server returned an empty response.");
 
     reply = {
@@ -870,14 +962,22 @@ async function requestReply(chat) {
       searchSuggestions: data.searchSuggestions || ""
     };
   } catch (error) {
-    reply = {
-      role: "assistant",
-      isError: true,
-      text: error.name === "AbortError"
-        ? "Stopped."
-        : "I couldn't connect to my AI server. Please try again. (" + error.message + ")"
-    };
+    const stopped = error.name === "AbortError";
+    if (partialReply) {
+      // Keep what already arrived.
+      const fence = (partialReply.match(/^```/gm) || []).length % 2 ? "\n```" : "";
+      reply = { role: "assistant", text: partialReply + fence + "\n\n(" + (stopped ? "Stopped." : "Interrupted: " + error.message) + ")" };
+    } else {
+      reply = {
+        role: "assistant",
+        isError: true,
+        text: stopped ? "Stopped."
+          : error instanceof TypeError ? "I couldn't connect to my AI server. Please try again."
+          : error.message
+      };
+    }
   }
+  partialReply = "";
 
   waiting = false;
   pendingChatId = null;
@@ -889,8 +989,9 @@ async function requestReply(chat) {
   chat.messages.push(reply);
   save();
   if (currentId !== chat.id) { renderChat(); return; }
+  const follow = nearBottom();
   renderChat();
-  scrollBottom();
+  if (follow) scrollBottom();
   input.focus();
   if (!reply.isError) speakText(reply.text);
 }
@@ -1252,6 +1353,49 @@ function handleFileSelection(event) {
   };
   if (isPdf) reader.readAsDataURL(file);
   else reader.readAsText(file);
+}
+
+let novaStyle = { tone: "default", length: "default" };
+try {
+  novaStyle = { ...novaStyle, ...JSON.parse(localStorage.getItem("nova-style-v1")) };
+} catch {}
+
+function openStylePanel() {
+  closeSidebar();
+  document.getElementById("toneSelect").value = novaStyle.tone;
+  document.getElementById("lengthSelect").value = novaStyle.length;
+  document.getElementById("stylePanel").classList.add("open");
+}
+function closeStylePanel() { document.getElementById("stylePanel").classList.remove("open"); }
+function saveStyle() {
+  novaStyle = {
+    tone: document.getElementById("toneSelect").value,
+    length: document.getElementById("lengthSelect").value
+  };
+  try { localStorage.setItem("nova-style-v1", JSON.stringify(novaStyle)); }
+  catch (error) { console.warn("Could not save personality settings.", error); }
+}
+
+async function exportChats() {
+  if (!chats.length) { alert("There are no chats to export yet."); return; }
+  const text = chats.map(chat =>
+    "# " + (chat.title || "New chat") + "\n\n" + chat.messages.map(m =>
+      (m.role === "user" ? "**You:** " : "**Nova:** ") + (m.text || "") +
+      (m.imageData ? "\n[image]" : "") + (m.fileName ? "\n[file: " + m.fileName + "]" : "")
+    ).join("\n\n")
+  ).join("\n\n---\n\n");
+  const file = new File([text], "nova-chats.md", { type: "text/markdown" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; }
+    catch (error) { if (error.name === "AbortError") return; }
+  }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = file.name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
 
 syncMemoriesFromServer();
