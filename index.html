@@ -419,6 +419,7 @@ let waiting = false;
 let pendingChatId = null;
 let controller = null;
 let partialReply = "";
+let shownLength = 0; // how much of partialReply is on screen
 let novaMemories = [];
 let researchMode = false;
 let selectedFile = null;
@@ -701,8 +702,8 @@ function showPending() {
   const list = document.getElementById("messages");
   let pending = document.getElementById("pending");
   if (pending) pending.remove();
-  if (partialReply) {
-    addBubble("assistant", partialReply);
+  if (shownLength) {
+    addBubble("assistant", partialReply.slice(0, shownLength));
     pending = list.lastChild;
   } else {
     pending = document.createElement("div");
@@ -868,14 +869,26 @@ function nearBottom() {
 async function readStream(response, chat) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
-  let buffer = "", final = null, scheduled = false;
-  const draw = () => {
-    scheduled = false;
-    if (!waiting || currentId !== chat.id) return;
-    const follow = nearBottom();
-    showPending();
-    if (follow) document.getElementById("chat").scrollTo({ top: 1e9, behavior: "instant" });
+  let buffer = "", final = null, timer = null;
+
+  // Network text arrives in bursts, so reveal it a few characters at a time.
+  // The further behind the screen is, the bigger each step.
+  const visible = () => waiting && currentId === chat.id && !document.hidden;
+  const type = () => {
+    timer = null;
+    if (!waiting || controller.signal.aborted) return;
+    const backlog = partialReply.length - shownLength;
+    shownLength += visible() ? Math.min(backlog, Math.max(2, Math.ceil(backlog / 25))) : backlog;
+    // Don't cut an emoji in half.
+    if (/[\uD800-\uDBFF]/.test(partialReply.charAt(shownLength - 1))) shownLength++;
+    if (currentId === chat.id) {
+      const follow = nearBottom();
+      showPending();
+      if (follow) document.getElementById("chat").scrollTo({ top: 1e9, behavior: "instant" });
+    }
+    if (shownLength < partialReply.length) timer = setTimeout(type, 30);
   };
+
   while (true) {
     const { done, value } = await reader.read();
     buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
@@ -887,13 +900,21 @@ async function readStream(response, chat) {
       if (event.error) throw new Error(event.error);
       if (event.delta) {
         partialReply += event.delta;
-        if (!scheduled) { scheduled = true; setTimeout(draw, 60); }
+        if (!timer) timer = setTimeout(type, 30);
       }
       if (event.done) final = event;
     }
     if (done) break;
   }
   if (!final) throw new Error("The connection ended early.");
+  // Let the typing finish before showing the completed reply.
+  while (shownLength < partialReply.length && visible()) {
+    if (controller.signal.aborted) {
+      partialReply = partialReply.slice(0, shownLength);
+      throw new DOMException("Stopped", "AbortError");
+    }
+    await new Promise(resolve => setTimeout(resolve, 30));
+  }
   return { reply: partialReply, sources: final.sources, searchSuggestions: final.searchSuggestions };
 }
 
@@ -905,6 +926,7 @@ async function requestReply(chat) {
   pendingChatId = chat.id;
   controller = new AbortController();
   partialReply = "";
+  shownLength = 0;
   input.disabled = true;
   send.textContent = "Stop ■";
   save();
