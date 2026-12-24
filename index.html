@@ -293,6 +293,28 @@ body {
     font-size: 14px;
   }
 }
+
+.message-content { min-width: 0; }
+.md p, .md ul, .md ol, .md pre, .md h4 { margin: 0 0 8px; white-space: normal; }
+.md > :last-child { margin-bottom: 0; }
+.md p { white-space: pre-wrap; }
+.md ul, .md ol { padding-left: 20px; }
+.md pre { background: #0c0915; border-radius: 8px; padding: 10px; overflow-x: auto; white-space: pre; font-size: 13px; }
+.md code { font-family: ui-monospace, Menlo, monospace; background: #0c0915; border-radius: 4px; padding: 1px 4px; }
+.md pre code { padding: 0; }
+.md a { color: #c7a6ff; }
+.actions { display: flex; gap: 6px; margin-top: 8px; }
+.actions button, .history-item button { background: none; border: 1px solid #4a385e; color: #c9b8dd; border-radius: 7px; padding: 4px 8px; font-size: 12px; cursor: pointer; }
+.history-item { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.history { display: flex; flex-direction: column; }
+.history-item span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.history-search { background: #100d1c; border: 1px solid #4a385e; border-radius: 9px; color: white; padding: 9px; margin-bottom: 10px; font-size: 16px; }
+@media(max-width:650px) {
+  .input-area { flex-wrap: wrap; }
+  .input-area input { flex-basis: 100%; }
+  .input-area #send { margin-left: auto; }
+  .status { display: none; }
+}
 </style>
 </head>
 
@@ -303,6 +325,7 @@ body {
     <div class="brand">✦ Nova AI</div>
     <button class="new-chat" onclick="newChat()">＋ New chat</button>
     <div class="history-title">YOUR CHATS</div>
+    <input class="history-search" id="historySearch" type="search" placeholder="Search chats..." oninput="renderHistory()">
     <div class="history" id="history"></div>
   </aside>
 
@@ -310,7 +333,7 @@ body {
   <div class="memory-panel" id="memoryPanel" onclick="if(event.target===this)closeMemoryPanel()">
     <section class="memory-card" role="dialog" aria-modal="true" aria-labelledby="memoryTitle">
       <div class="memory-head"><h2 id="memoryTitle">✦ Nova memories</h2><button type="button" onclick="closeMemoryPanel()" aria-label="Close memory panel">✕</button></div>
-      <p class="memory-help">These are saved on this device and shared with Nova when you chat. Review them and remove anything you no longer want saved.</p>
+      <p class="memory-help">Nova may save details from your messages automatically. Memories are stored on this device and on Nova's server, and are used when you chat. Remove anything you don't want kept.</p>
       <div class="memory-list" id="memoryList"></div>
       <div class="memory-add"><input id="memoryInput" type="text" maxlength="200" placeholder="Add a memory..."><button type="button" onclick="addMemory()">Add</button></div>
       <div class="memory-actions"><button type="button" onclick="clearMemories()">Clear all</button><button type="button" onclick="closeMemoryPanel()">Done</button></div>
@@ -352,7 +375,7 @@ body {
   <button id="attachFile" type="button" onclick="document.getElementById('fileInput').click()" title="Attach a PDF or text document" style="padding:10px 12px">📄</button>
   <button id="mic" type="button" onclick="toggleVoice()" title="Speak to Nova">🎙️</button>
   <button id="voiceReply" type="button" onclick="toggleVoiceReplies()" title="Turn spoken replies on or off">Voice off</button>
-  <button id="send" onclick="sendMessage()">Send ↑</button>
+  <button id="send" onclick="handleSendButton()">Send ↑</button>
 </div>
       <div class="footer-note">Nova AI can make mistakes. Check important information.</div>
     </footer>
@@ -366,6 +389,8 @@ const WORKER_URL =
 let chats = [];
 let currentId = null;
 let waiting = false;
+let pendingChatId = null;
+let controller = null;
 let novaMemories = [];
 let researchMode = false;
 let selectedFile = null;
@@ -388,10 +413,11 @@ try {
 }
 
 function saveMemories() {
-  localStorage.setItem(
-    "nova-memories-v1",
-    JSON.stringify(novaMemories)
-  );
+  try {
+    localStorage.setItem("nova-memories-v1", JSON.stringify(novaMemories));
+  } catch (error) {
+    console.warn("Could not save memories on this device.", error);
+  }
 }
 
 
@@ -452,20 +478,33 @@ try {
 }
 
 function save() {
-  // Keep PDF bytes in memory for this session, but not in localStorage,
-  // whose quota is small on mobile browsers.
-  const storedChats = chats.map(chat => ({
+  // PDF bytes are never stored. If the browser's quota is full, drop images
+  // from stored chats, oldest first, rather than failing.
+  const stored = chats.map(chat => ({
     ...chat,
     messages: chat.messages.map(message => {
-      const storedMessage = { ...message };
-      if (storedMessage.fileDataUrl) {
-        delete storedMessage.fileDataUrl;
-        storedMessage.fileUnavailableAfterReload = true;
+      const copy = { ...message };
+      if (copy.fileDataUrl) {
+        delete copy.fileDataUrl;
+        copy.fileUnavailableAfterReload = true;
       }
-      return storedMessage;
+      return copy;
     })
   }));
-  localStorage.setItem("nova-v3", JSON.stringify(storedChats));
+  const withImages = stored.flatMap(chat => chat.messages).filter(m => m.imageData);
+  while (true) {
+    try {
+      localStorage.setItem("nova-v3", JSON.stringify(stored));
+      break;
+    } catch (error) {
+      const oldest = withImages.shift();
+      if (!oldest) {
+        console.warn("Nova couldn't save chat history: storage is full.", error);
+        break;
+      }
+      delete oldest.imageData;
+    }
+  }
   renderHistory();
 }
 
@@ -481,20 +520,162 @@ function closeSidebar() {
 
 function renderHistory() {
   const history = document.getElementById("history");
+  const query = document.getElementById("historySearch").value.trim().toLowerCase();
   history.innerHTML = "";
 
-  [...chats].reverse().forEach(chat => {
-    const item = document.createElement("div");
-    item.className = "history-item" +
-      (chat.id === currentId ? " active" : "");
-    item.textContent = chat.title || "New chat";
-    item.onclick = () => openChat(chat.id);
-    history.appendChild(item);
+  [...chats].reverse()
+    .filter(chat => !query ||
+      (chat.title || "").toLowerCase().includes(query) ||
+      chat.messages.some(m => (m.text || "").toLowerCase().includes(query)))
+    .forEach(chat => {
+      const item = document.createElement("div");
+      item.className = "history-item" + (chat.id === currentId ? " active" : "");
+      item.onclick = () => openChat(chat.id);
+      const title = document.createElement("span");
+      title.textContent = chat.title || "New chat";
+      item.append(title,
+        smallButton("✎", "Rename chat", () => renameChat(chat.id)),
+        smallButton("✕", "Delete chat", () => deleteChat(chat.id)));
+      history.appendChild(item);
+    });
+}
+
+function smallButton(label, description, action) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = label;
+  button.title = description;
+  button.setAttribute("aria-label", description);
+  button.onclick = event => { event.stopPropagation(); action(button); };
+  return button;
+}
+
+function renameChat(id) {
+  const chat = chats.find(c => c.id === id);
+  const title = chat && prompt("Rename chat", chat.title);
+  if (!title || !title.trim()) return;
+  chat.title = title.trim().slice(0, 60);
+  save();
+}
+
+function deleteChat(id) {
+  if (!confirm("Delete this chat?")) return;
+  if (pendingChatId === id && controller) controller.abort();
+  chats = chats.filter(c => c.id !== id);
+  if (currentId === id) newChat();
+  save();
+}
+
+// Builds elements directly (no innerHTML), so replies can't inject markup.
+function addInline(parent, text) {
+  const pattern = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)/g;
+  let last = 0, match;
+  while ((match = pattern.exec(text))) {
+    parent.append(text.slice(last, match.index));
+    let node;
+    if (match[1]) {
+      node = document.createElement("code");
+      node.textContent = match[1].slice(1, -1);
+    } else if (match[2]) {
+      node = document.createElement("strong");
+      node.textContent = match[2].slice(2, -2);
+    } else {
+      node = document.createElement("a");
+      node.textContent = match[3];
+      node.href = match[4];
+      node.target = "_blank";
+      node.rel = "noopener noreferrer";
+    }
+    parent.append(node);
+    last = pattern.lastIndex;
+  }
+  parent.append(text.slice(last));
+}
+
+function renderMarkdown(text) {
+  const box = document.createElement("div");
+  box.className = "md";
+  let block = null, code = null;
+  const open = tag => {
+    if (!block || block.tagName !== tag) {
+      block = document.createElement(tag);
+      box.appendChild(block);
+    }
+    return block;
+  };
+  text.split("\n").forEach(line => {
+    if (line.trim().startsWith("```")) {
+      if (code) { code = null; return; }
+      const pre = document.createElement("pre");
+      code = document.createElement("code");
+      pre.appendChild(code);
+      box.appendChild(pre);
+      block = null;
+      return;
+    }
+    if (code) { code.textContent += (code.textContent ? "\n" : "") + line; return; }
+    let match;
+    if (!line.trim()) { block = null; }
+    else if ((match = line.match(/^#{1,6}\s+(.*)/))) {
+      block = null;
+      addInline(open("H4"), match[1]);
+      block = null;
+    } else if ((match = line.match(/^\s*[-*]\s+(.*)/))) {
+      const item = document.createElement("li");
+      addInline(item, match[1]);
+      open("UL").appendChild(item);
+    } else if ((match = line.match(/^\s*(\d+)\.\s+(.*)/))) {
+      const item = document.createElement("li");
+      item.value = Number(match[1]);
+      addInline(item, match[2]);
+      open("OL").appendChild(item);
+    } else {
+      const paragraph = block && block.tagName === "P";
+      const target = open("P");
+      if (paragraph) target.append("\n");
+      addInline(target, line);
+    }
   });
+  return box;
+}
+
+function renderChat() {
+  const list = document.getElementById("messages");
+  list.innerHTML = "";
+  const chat = chats.find(c => c.id === currentId);
+  if (!chat) return;
+  chat.messages.forEach((message, index) => {
+    addBubble(message.role, message.text, message.imageData || null, message.fileName || null, message.sources || [], message.searchSuggestions || "", message.fileUnavailableAfterReload === true);
+    if (message.role !== "assistant") return;
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    actions.appendChild(smallButton("Copy", "Copy reply", button => {
+      navigator.clipboard.writeText(message.text)
+        .then(() => button.textContent = "Copied")
+        .catch(() => button.textContent = "Couldn't copy");
+    }));
+    if (index === chat.messages.length - 1 && !waiting) {
+      actions.appendChild(smallButton("Retry", "Try this reply again", () => retry(chat)));
+    }
+    list.lastChild.querySelector(".message-content").appendChild(actions);
+  });
+  if (waiting && pendingChatId === currentId) {
+    const typing = document.createElement("div");
+    typing.className = "typing";
+    typing.textContent = "✦ Nova is thinking...";
+    list.appendChild(typing);
+  }
+}
+
+function retry(chat) {
+  if (waiting) return;
+  if (chat.messages[chat.messages.length - 1].role === "assistant") chat.messages.pop();
+  requestReply(chat);
 }
 
 function newChat() {
   currentId = null;
+  stopNovaAudio();
   document.getElementById("messages").innerHTML = "";
   document.getElementById("welcome").style.display = "block";
   closeSidebar();
@@ -503,16 +684,10 @@ function newChat() {
 
 function openChat(id) {
   currentId = id;
-  const chat = chats.find(c => c.id === id);
-  if (!chat) return;
+  if (!chats.some(c => c.id === id)) return;
 
   document.getElementById("welcome").style.display = "none";
-  document.getElementById("messages").innerHTML = "";
-
-  chat.messages.forEach(message => {
-    addBubble(message.role, message.text, message.imageData || null, message.fileName || null, message.sources || [], message.searchSuggestions || "", message.fileUnavailableAfterReload === true);
-  });
-
+  renderChat();
   closeSidebar();
   renderHistory();
   scrollBottom();
@@ -528,7 +703,8 @@ function addBubble(role, text, imageData = null, fileName = null, sources = [], 
 
   const content = document.createElement("div");
   content.className = "message-content";
-  if (text) content.textContent = text;
+  if (text && role === "assistant") content.appendChild(renderMarkdown(text));
+  else if (text) content.textContent = text;
   if (imageData) {
     const image = document.createElement("img");
     image.src = imageData;
@@ -625,31 +801,41 @@ async function sendMessage() {
   }
   chat.messages.push(userMessage);
   captureMemory(text);
-  addBubble("user", text || " ", imageData, file ? file.name : null);
   selectedImage = null;
   selectedFile = null;
+  document.getElementById("imageInput").value = "";
   document.getElementById("fileInput").value = "";
   renderImagePreview();
-  save();
+  requestReply(chat);
+}
+
+function handleSendButton() {
+  if (waiting) controller.abort();
+  else sendMessage();
+}
+
+async function requestReply(chat) {
+  const input = document.getElementById("input");
+  const send = document.getElementById("send");
 
   waiting = true;
+  pendingChatId = chat.id;
+  controller = new AbortController();
   input.disabled = true;
-  send.disabled = true;
-
-  const typing = document.createElement("div");
-  typing.className = "typing";
-  typing.textContent = "✦ Nova is thinking...";
-  document.getElementById("messages").appendChild(typing);
+  send.textContent = "Stop ■";
+  save();
+  renderChat();
   scrollBottom();
 
+  let reply = null;
   try {
     const response = await fetch(WORKER_URL, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
- body: JSON.stringify({
-        messages: chat.messages.slice(-20).map(message => ({
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({
+        // Error notices are shown to the user but not sent back to the model.
+        messages: chat.messages.filter(m => !m.isError).slice(-20).map(message => ({
           role: message.role,
           content: message.text || "",
           ...(message.imageData ? {
@@ -674,45 +860,39 @@ async function sendMessage() {
     });
 
     const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "AI request failed.");
+    if (!data.reply) throw new Error("The AI server returned an empty response.");
 
-    if (!response.ok) {
-      throw new Error(data.error || "AI request failed.");
-    }
-
-    if (!data.reply) {
-      throw new Error("The AI server returned an empty response.");
-    }
-
-    chat.messages.push({
+    reply = {
       role: "assistant",
       text: data.reply,
       sources: Array.isArray(data.sources) ? data.sources : [],
       searchSuggestions: data.searchSuggestions || ""
-    });
-
-    addBubble("assistant", data.reply, null, null, data.sources || [], data.searchSuggestions || "");
-speakText(data.reply);
+    };
   } catch (error) {
-    const errorMessage =
-      "I couldn't connect to my AI server. Please try again. (" +
-      error.message + ")";
-
-    chat.messages.push({
+    reply = {
       role: "assistant",
-      text: errorMessage
-    });
-
-    addBubble("assistant", errorMessage);
-
-  } finally {
-    typing.remove();
-    waiting = false;
-    input.disabled = false;
-    send.disabled = false;
-    save();
-    input.focus();
-    scrollBottom();
+      isError: true,
+      text: error.name === "AbortError"
+        ? "Stopped."
+        : "I couldn't connect to my AI server. Please try again. (" + error.message + ")"
+    };
   }
+
+  waiting = false;
+  pendingChatId = null;
+  controller = null;
+  input.disabled = false;
+  send.textContent = "Send ↑";
+
+  if (!chats.includes(chat)) return; // deleted while waiting
+  chat.messages.push(reply);
+  save();
+  if (currentId !== chat.id) { renderChat(); return; }
+  renderChat();
+  scrollBottom();
+  input.focus();
+  if (!reply.isError) speakText(reply.text);
 }
 
 document.getElementById("input").addEventListener("keydown", event => {
@@ -825,6 +1005,7 @@ async function speakText(text) {
   if (!voiceReplyEnabled || !text) return;
 
   stopNovaAudio();
+  text = text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*#`]/g, "");
   const requestId = novaSpeechRequestId;
   const byteLength = new TextEncoder().encode(text).length;
 
@@ -905,7 +1086,7 @@ function addMemory(){
   input.value="";renderMemories();
 }
 function clearMemories(){
-  if(!novaMemories.length)return;if(!confirm("Delete all saved memories from this device?"))return;
+  if(!novaMemories.length)return;if(!confirm("Delete all saved memories?"))return;
   novaMemories=[];saveMemories();syncMemoryClear();renderMemories();
 }
 document.getElementById("memoryInput").addEventListener("keydown",event=>{if(event.key==="Enter")addMemory();});
@@ -931,6 +1112,7 @@ async function memoryRequest(action, extra = {}) {
 
 async function syncMemoriesFromServer() {
   try {
+    await flushMemoryDeletes();
     const data = await memoryRequest("list");
     const serverMemories = Array.isArray(data.memories) ? data.memories : [];
     if (serverMemories.length === 0 && novaMemories.length) {
@@ -944,17 +1126,41 @@ async function syncMemoriesFromServer() {
     console.warn("Nova server memory is unavailable; using this device's saved memories.", error);
   }
 }
+
+const PENDING_DELETES_KEY = "nova-pending-deletes-v1";
+function pendingDeletes() {
+  try { return JSON.parse(localStorage.getItem(PENDING_DELETES_KEY)) || []; }
+  catch { return []; }
+}
+function setPendingDeletes(list) {
+  try { localStorage.setItem(PENDING_DELETES_KEY, JSON.stringify(list)); }
+  catch (error) { console.warn("Could not queue memory deletion.", error); }
+}
+// Each entry is a memory's text, or null for "clear all".
+let deleteQueue = Promise.resolve();
+function flushMemoryDeletes() {
+  deleteQueue = deleteQueue.catch(() => {}).then(async () => {
+    let list;
+    while ((list = pendingDeletes()).length) {
+      const memory = list[0];
+      if (memory === null) await memoryRequest("clear");
+      else await memoryRequest("delete", { memory });
+      setPendingDeletes(pendingDeletes().slice(1));
+    }
+  });
+  return deleteQueue;
+}
 async function syncMemoryAdd(memory) {
   try { await memoryRequest("add", { memory }); }
   catch (error) { console.warn("Could not sync memory to server.", error); }
 }
 async function syncMemoryDelete(memory) {
-  try { await memoryRequest("delete", { memory }); }
-  catch (error) { console.warn("Could not delete server memory.", error); }
+  setPendingDeletes([...pendingDeletes(), memory]);
+  try { await flushMemoryDeletes(); }
+  catch (error) { console.warn("Will retry deleting server memory.", error); }
 }
-async function syncMemoryClear() {
-  try { await memoryRequest("clear"); }
-  catch (error) { console.warn("Could not clear server memories.", error); }
+function syncMemoryClear() {
+  return syncMemoryDelete(null);
 }
 
 let selectedImage = null;
