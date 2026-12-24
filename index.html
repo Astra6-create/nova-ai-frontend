@@ -325,6 +325,21 @@ body {
 .side-actions .new-chat { margin: 0; }
 .memory-card label { display: block; margin: 14px 0; font-size: 14px; }
 .memory-card select { width: 100%; margin-top: 6px; padding: 10px; font-size: 16px; background: #100d1c; color: white; border: 1px solid #59436f; border-radius: 9px; }
+.talk-screen { display: none; position: fixed; inset: 0; z-index: 30; background: radial-gradient(circle at center, #2a1b45, #0b0814 70%); flex-direction: column; align-items: center; justify-content: center; gap: 42px; }
+.talk-screen.open { display: flex; }
+.orb { width: 170px; height: 170px; border-radius: 50%; border: 0; cursor: pointer; position: relative; background: radial-gradient(circle at 35% 30%, #f0e2ff, #a77be8 45%, #5b3a94); box-shadow: 0 0 60px #a77be888; }
+.orb::before, .orb::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid #c7a6ff; opacity: 0; }
+.listening .orb { animation: breathe 1.8s ease-in-out infinite; }
+.listening .orb::before { animation: ripple 2s ease-out infinite; }
+.listening .orb::after { animation: ripple 2s ease-out 1s infinite; }
+.thinking .orb { animation: breathe .9s ease-in-out infinite; opacity: .6; }
+.speaking .orb { animation: speak .9s ease-in-out infinite; }
+.talk-status { font-size: 18px; color: #d8cfe4; }
+.talk-end { background: #342447; color: white; border: 1px solid #614a79; border-radius: 24px; padding: 13px 30px; font-size: 16px; cursor: pointer; }
+@keyframes breathe { 50% { transform: scale(1.08); } }
+@keyframes ripple { 0% { transform: scale(1); opacity: .7; } 100% { transform: scale(1.7); opacity: 0; } }
+@keyframes speak { 25% { transform: scale(1.12, 1.04); } 50% { transform: scale(.97, 1.02); } 75% { transform: scale(1.06, 1.11); } }
+@media (prefers-reduced-motion: reduce) { .orb, .orb::before, .orb::after { animation: none !important; } }
 </style>
 </head>
 
@@ -374,6 +389,12 @@ body {
     </section>
   </div>
 
+  <div class="talk-screen" id="talkScreen" role="dialog" aria-modal="true" aria-label="Voice conversation">
+    <button type="button" class="orb" onclick="interruptNova()" aria-label="Interrupt Nova"></button>
+    <div class="talk-status" id="talkStatus" role="status"></div>
+    <button type="button" class="talk-end" onclick="toggleConversation()">End</button>
+  </div>
+
   <main class="main">
     <header class="topbar">
       <button class="menu" onclick="toggleSidebar()">☰</button>
@@ -404,11 +425,9 @@ body {
    <div id="editBar" style="display:none;max-width:800px;margin:0 auto 8px;color:#cdb7e8;font-size:12px">Editing your last message <button type="button" onclick="cancelEdit()" style="background:#342447;color:#eee4fa;border:1px solid #614a79;border-radius:7px;padding:4px 8px">Cancel</button></div>
    <div class="input-area">
   <input id="input" type="text" placeholder="Message Nova..." autocomplete="off">
-  <input id="imageInput" type="file" accept="image/*" hidden onchange="handleImageSelection(event)">
+  <input id="imageInput" type="file" accept="image/*,.pdf,.txt,.md,.csv,application/pdf,text/plain,text/markdown,text/csv" hidden onchange="handleAttachment(event)">
   <input id="fileInput" type="file" accept=".pdf,.txt,.md,.csv,application/pdf,text/plain,text/markdown,text/csv" hidden onchange="handleFileSelection(event)">
-  <button id="attachImage" type="button" onclick="document.getElementById('imageInput').click()" title="Attach an image" style="padding:10px 12px">＋</button>
-  <button id="attachFile" type="button" onclick="document.getElementById('fileInput').click()" title="Attach a PDF or text document" style="padding:10px 12px">📄</button>
-  <button id="mic" type="button" onclick="toggleVoice()" title="Speak to Nova">🎙️</button>
+  <button id="attachImage" type="button" onclick="document.getElementById('imageInput').click()" title="Attach an image or document" aria-label="Attach an image or document" style="padding:10px 12px">＋</button>
   <button id="talk" type="button" onclick="toggleConversation()" title="Talk hands-free with Nova">Talk</button>
   <button id="voiceReply" type="button" onclick="toggleVoiceReplies()" title="Turn spoken replies on or off">Voice off</button>
   <button id="send" onclick="handleSendButton()">Send ↑</button>
@@ -983,6 +1002,7 @@ async function requestReply(chat) {
   shownLength = 0;
   input.disabled = true;
   send.textContent = "Stop ■";
+  setTalkState("thinking");
   save();
   renderChat();
   scrollBottom();
@@ -1070,7 +1090,10 @@ async function requestReply(chat) {
   if (follow) scrollBottom();
   input.focus();
   if (reply.isError) endConversation();
-  else speakText(reply.text).then(finished => { if (finished) listenAgain(); });
+  else {
+    setTalkState("speaking");
+    speakText(reply.text).then(finished => { if (finished) listenAgain(); });
+  }
 }
 
 document.getElementById("input").addEventListener("keydown", event => {
@@ -1114,15 +1137,13 @@ function toggleVoice() {
       console.error("Voice error:", event.error);
       if (handsFree) endConversation("Conversation paused. Tap Talk to continue.");
       isListening = false;
-      document.getElementById("mic").textContent = "🎙️";
-    };
+          };
 
     recognition.onend = () => {
       // Silence ends the conversation so the mic doesn't keep reopening.
       if (handsFree && isListening && !heardSpeech) endConversation("Conversation paused. Tap Talk to continue.");
       isListening = false;
-      document.getElementById("mic").textContent = "🎙️";
-    };
+          };
   }
 
   if (isListening) {
@@ -1143,9 +1164,10 @@ function toggleVoice() {
   try {
     recognition.start();
     isListening = true;
-    document.getElementById("mic").textContent = "⏹️";
+    setTalkState("listening");
   } catch (error) {
     console.error(error);
+    endConversation("Tap Talk to continue.");
   }
 }
 
@@ -1179,12 +1201,29 @@ function endConversation(message) {
   if (isListening) {
     isListening = false;
     recognition.abort();
-    document.getElementById("mic").textContent = "🎙️";
-  }
+      }
   if (message) showVoiceNotice(message);
 }
 
+function setTalkState(state) {
+  if (!handsFree) return;
+  document.getElementById("talkScreen").className = "talk-screen open " + state;
+  document.getElementById("talkStatus").textContent = {
+    listening: "Listening...",
+    thinking: "Thinking...",
+    speaking: "Speaking... tap the circle to interrupt"
+  }[state];
+}
+
+function interruptNova() {
+  if (!document.getElementById("talkScreen").classList.contains("speaking")) return;
+  stopNovaAudio();
+  unlockAudio();
+  listenAgain();
+}
+
 function updateTalkButton() {
+  if (!handsFree) document.getElementById("talkScreen").className = "talk-screen";
   const button = document.getElementById("talk");
   button.textContent = handsFree ? "End talk" : "Talk";
   button.classList.toggle("voice-active", handsFree);
@@ -1196,7 +1235,7 @@ function listenAgain() {
   try {
     recognition.start();
     isListening = true;
-    document.getElementById("mic").textContent = "⏹️";
+    setTalkState("listening");
   } catch (error) {
     console.error(error);
     endConversation("Tap Talk to continue.");
@@ -1472,6 +1511,14 @@ function renderImagePreview() {
     renderImagePreview();
   });
 }
+function handleAttachment(event) {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+  if (file.type.startsWith("image/")) handleImageSelection(event);
+  else handleFileSelection(event);
+  event.target.value = ""; // so the same file can be picked again
+}
+
 function handleImageSelection(event) {
   const file = event.target.files && event.target.files[0];
   if (!file) return;
