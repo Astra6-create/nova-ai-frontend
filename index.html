@@ -785,44 +785,94 @@ function toggleVoice() {
   }
 }
 
-function speakText(text) {
-  if (!voiceReplyEnabled) return;
+let novaAudio = null;
+let novaAudioUrl = null;
+let novaSpeechRequestId = 0;
 
+function stopNovaAudio() {
+  novaSpeechRequestId++;
+  if (novaAudio) {
+    novaAudio.pause();
+    novaAudio.src = "";
+    novaAudio = null;
+  }
+  if (novaAudioUrl) {
+    URL.revokeObjectURL(novaAudioUrl);
+    novaAudioUrl = null;
+  }
+  if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+}
+
+function speakWithDeviceVoice(text) {
   if (!("speechSynthesis" in window)) return;
-
-  window.speechSynthesis.cancel();
-
   const utterance = new SpeechSynthesisUtterance(text);
-
-  // Nova's soft, soothing voice settings
   utterance.lang = "en-US";
-  utterance.rate = 0.88;
-  utterance.pitch = 1.08;
-  utterance.volume = 0.85;
+  utterance.rate = 0.9;
+  utterance.pitch = 1.05;
+  utterance.volume = 0.9;
 
-  // Prefer an available English voice
   const voices = window.speechSynthesis.getVoices();
-
   const preferredVoice = voices.find(voice =>
-    voice.lang === "en-US" &&
-    /samantha|ava|zoe|allison/i.test(voice.name)
+    voice.lang === "en-US" && /samantha|ava|zoe|allison/i.test(voice.name)
   );
-
-  const fallbackVoice = voices.find(voice =>
-    voice.lang === "en-US"
-  );
-
+  const fallbackVoice = voices.find(voice => voice.lang === "en-US");
   utterance.voice = preferredVoice || fallbackVoice || null;
-
-  utterance.onstart = () => {
-    console.log("Nova started speaking.");
-  };
-
-  utterance.onerror = event => {
-    console.error("Nova speech error:", event.error);
-  };
-
+  utterance.onerror = event => console.error("Nova device voice error:", event.error);
   window.speechSynthesis.speak(utterance);
+}
+
+async function speakText(text) {
+  if (!voiceReplyEnabled || !text) return;
+
+  stopNovaAudio();
+  const requestId = novaSpeechRequestId;
+  const byteLength = new TextEncoder().encode(text).length;
+
+  // Very long replies use the built-in voice rather than being cut off.
+  if (byteLength > 6000) {
+    speakWithDeviceVoice(text);
+    return;
+  }
+
+  try {
+    const response = await fetch(WORKER_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tts: true, text })
+    });
+    const data = await response.json();
+
+    if (!response.ok) throw new Error(data.error || "Natural voice request failed.");
+    if (requestId !== novaSpeechRequestId || !voiceReplyEnabled) return;
+    if (typeof data.audio !== "string" || !data.audio) throw new Error("No audio was returned.");
+
+    const binary = atob(data.audio);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+
+    const audioBlob = new Blob([bytes], { type: data.mimeType || "audio/wav" });
+    novaAudioUrl = URL.createObjectURL(audioBlob);
+    novaAudio = new Audio(novaAudioUrl);
+
+    novaAudio.onended = () => {
+      if (novaAudioUrl) URL.revokeObjectURL(novaAudioUrl);
+      novaAudioUrl = null;
+      novaAudio = null;
+    };
+    novaAudio.onerror = () => {
+      console.error("Nova natural audio playback failed.");
+      if (novaAudioUrl) URL.revokeObjectURL(novaAudioUrl);
+      novaAudioUrl = null;
+      novaAudio = null;
+    };
+
+    await novaAudio.play();
+  } catch (error) {
+    console.warn("Nova natural voice unavailable; using device voice:", error);
+    if (requestId === novaSpeechRequestId && voiceReplyEnabled) {
+      speakWithDeviceVoice(text);
+    }
+  }
 }
 
 function updateVoiceButton(){
@@ -832,7 +882,7 @@ function updateVoiceButton(){
 }
 function toggleVoiceReplies(){
   voiceReplyEnabled=!voiceReplyEnabled;
-  if(!voiceReplyEnabled&&"speechSynthesis"in window)window.speechSynthesis.cancel();
+  if(!voiceReplyEnabled) stopNovaAudio();
   updateVoiceButton();
 }
 function renderMemories(){
