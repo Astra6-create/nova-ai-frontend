@@ -338,7 +338,7 @@ body {
     <input class="history-search" id="historySearch" type="search" placeholder="Search chats..." oninput="renderHistory()">
     <div class="history" id="history"></div>
     <div class="side-actions">
-      <button class="new-chat" type="button" onclick="openStylePanel()">Personality</button>
+      <button class="new-chat" type="button" onclick="openStylePanel()">Personality &amp; voice</button>
       <button class="new-chat" type="button" onclick="exportChats()">Export chats</button>
     </div>
   </aside>
@@ -356,14 +356,21 @@ body {
 
   <div class="memory-panel" id="stylePanel" onclick="if(event.target===this)closeStylePanel()">
     <section class="memory-card" role="dialog" aria-modal="true" aria-labelledby="styleTitle">
-      <div class="memory-head"><h2 id="styleTitle">✦ Personality</h2><button type="button" onclick="closeStylePanel()" aria-label="Close personality settings">✕</button></div>
+      <div class="memory-head"><h2 id="styleTitle">✦ Personality &amp; voice</h2><button type="button" onclick="closeStylePanel()" aria-label="Close personality settings">✕</button></div>
       <label>Tone
         <select id="toneSelect" onchange="saveStyle()"><option value="default">Default (friendly)</option><option value="casual">Casual</option><option value="professional">Professional</option><option value="playful">Playful</option></select>
       </label>
       <label>Reply length
         <select id="lengthSelect" onchange="saveStyle()"><option value="default">Default</option><option value="short">Short</option><option value="detailed">Detailed</option></select>
       </label>
-      <div class="memory-actions"><button type="button" onclick="closeStylePanel()">Done</button></div>
+      <label>Voice
+        <select id="voiceSelect" onchange="saveStyle()">
+          <option value="asteria">Asteria (female)</option><option value="luna">Luna (female)</option><option value="athena">Athena (female, British)</option>
+          <option value="orion">Orion (male)</option><option value="arcas">Arcas (male)</option><option value="helios">Helios (male, British)</option>
+        </select>
+      </label>
+      <div class="memory-actions"><button type="button" onclick="previewVoice()">Hear this voice</button><button type="button" onclick="closeStylePanel()">Done</button></div>
+      <p class="memory-help" id="voiceStatus" role="status"></p>
     </section>
   </div>
 
@@ -1073,6 +1080,8 @@ function toggleVoice() {
   }
 
   // Activate speech during the user's tap.
+  stopNovaAudio();
+  unlockAudio();
   voiceReplyEnabled = true;
   updateVoiceButton();
 
@@ -1096,7 +1105,6 @@ function stopNovaAudio() {
   novaSpeechRequestId++;
   if (novaAudio) {
     novaAudio.pause();
-    novaAudio.src = "";
     novaAudio = null;
   }
   if (novaAudioUrl) {
@@ -1124,59 +1132,97 @@ function speakWithDeviceVoice(text) {
   window.speechSynthesis.speak(utterance);
 }
 
-async function speakText(text) {
-  if (!voiceReplyEnabled || !text) return;
+// iPhones only let audio play if the player was started by a tap,
+// so one player is unlocked on tap and reused.
+const novaPlayer = new Audio();
+const SILENCE = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+function unlockAudio() {
+  novaPlayer.src = SILENCE;
+  novaPlayer.play().catch(() => {});
+}
+
+// The voice service takes limited text, so long replies are sent in pieces.
+function splitForSpeech(text, limit = 1800) {
+  const pieces = [];
+  let rest = text.trim();
+  while (rest.length > limit) {
+    const part = rest.slice(0, limit);
+    let cut = Math.max(part.lastIndexOf(". "), part.lastIndexOf("? "), part.lastIndexOf("! "), part.lastIndexOf("\n"));
+    if (cut < limit / 2) cut = part.lastIndexOf(" ");
+    if (cut < 1) cut = limit - 1;
+    pieces.push(rest.slice(0, cut + 1).trim());
+    rest = rest.slice(cut + 1).trim();
+  }
+  if (rest) pieces.push(rest);
+  return pieces;
+}
+
+function playAudio(data, requestId) {
+  const bytes = Uint8Array.from(atob(data.audio), c => c.charCodeAt(0));
+  novaAudioUrl = URL.createObjectURL(new Blob([bytes], { type: data.mimeType || "audio/mpeg" }));
+  novaAudio = novaPlayer;
+  return new Promise((resolve, reject) => {
+    const done = error => {
+      novaPlayer.onended = novaPlayer.onerror = novaPlayer.onpause = null;
+      if (requestId === novaSpeechRequestId && novaAudioUrl) {
+        URL.revokeObjectURL(novaAudioUrl);
+        novaAudioUrl = null;
+        novaAudio = null;
+      }
+      error ? reject(error) : resolve();
+    };
+    novaPlayer.onended = () => done();
+    novaPlayer.onpause = () => done();
+    novaPlayer.onerror = () => done(new Error("Audio playback failed."));
+    novaPlayer.src = novaAudioUrl;
+    novaPlayer.play().catch(done);
+  });
+}
+
+function showVoiceNotice(message) {
+  const note = document.querySelector(".footer-note");
+  note.textContent = message;
+  document.getElementById("voiceStatus").textContent = message;
+  setTimeout(() => note.textContent = "Nova AI can make mistakes. Check important information.", 6000);
+}
+
+async function speakText(text, preview = false) {
+  if ((!voiceReplyEnabled && !preview) || !text) return;
 
   stopNovaAudio();
-  text = text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*#`]/g, "");
   const requestId = novaSpeechRequestId;
-  const byteLength = new TextEncoder().encode(text).length;
-
-  // Very long replies use the built-in voice rather than being cut off.
-  if (byteLength > 6000) {
-    speakWithDeviceVoice(text);
-    return;
-  }
+  text = text.replace(/```[\s\S]*?```/g, " (code shown on screen) ")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[*#`]/g, "");
+  const pieces = splitForSpeech(text);
+  const wanted = () => requestId === novaSpeechRequestId && (preview || voiceReplyEnabled);
+  let index = 0;
 
   try {
-    const response = await fetch(WORKER_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tts: true, text })
-    });
-    const data = await response.json();
-
-    if (!response.ok) throw new Error(data.error || "Natural voice request failed.");
-    if (requestId !== novaSpeechRequestId || !voiceReplyEnabled) return;
-    if (typeof data.audio !== "string" || !data.audio) throw new Error("No audio was returned.");
-
-    const binary = atob(data.audio);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-
-    const audioBlob = new Blob([bytes], { type: data.mimeType || "audio/wav" });
-    novaAudioUrl = URL.createObjectURL(audioBlob);
-    novaAudio = new Audio(novaAudioUrl);
-
-    novaAudio.onended = () => {
-      if (novaAudioUrl) URL.revokeObjectURL(novaAudioUrl);
-      novaAudioUrl = null;
-      novaAudio = null;
-    };
-    novaAudio.onerror = () => {
-      console.error("Nova natural audio playback failed.");
-      if (novaAudioUrl) URL.revokeObjectURL(novaAudioUrl);
-      novaAudioUrl = null;
-      novaAudio = null;
-    };
-
-    await novaAudio.play();
-  } catch (error) {
-    console.warn("Nova natural voice unavailable; using device voice:", error);
-    if (requestId === novaSpeechRequestId && voiceReplyEnabled) {
-      speakWithDeviceVoice(text);
+    for (; index < pieces.length; index++) {
+      const response = await fetch(WORKER_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tts: true, text: pieces[index], voice: novaStyle.voice })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Natural voice request failed.");
+      if (!data.audio) throw new Error("No audio was returned.");
+      if (!wanted()) return;
+      await playAudio(data, requestId);
+      if (!wanted()) return;
     }
+  } catch (error) {
+    console.warn("Nova natural voice unavailable:", error);
+    if (!wanted()) return;
+    showVoiceNotice("Natural voice didn't work: " + error.message);
+    if (!preview) speakWithDeviceVoice(pieces.slice(index).join(" "));
   }
+}
+
+function previewVoice() {
+  unlockAudio();
+  document.getElementById("voiceStatus").textContent = "";
+  speakText("Hi, I'm Nova. This is how I sound.", true);
 }
 
 function updateVoiceButton(){
@@ -1186,6 +1232,7 @@ function updateVoiceButton(){
 }
 function toggleVoiceReplies(){
   voiceReplyEnabled=!voiceReplyEnabled;
+  if(voiceReplyEnabled) unlockAudio();
   if(!voiceReplyEnabled) stopNovaAudio();
   updateVoiceButton();
 }
@@ -1377,7 +1424,7 @@ function handleFileSelection(event) {
   else reader.readAsText(file);
 }
 
-let novaStyle = { tone: "default", length: "default" };
+let novaStyle = { tone: "default", length: "default", voice: "asteria" };
 try {
   novaStyle = { ...novaStyle, ...JSON.parse(localStorage.getItem("nova-style-v1")) };
 } catch {}
@@ -1386,13 +1433,16 @@ function openStylePanel() {
   closeSidebar();
   document.getElementById("toneSelect").value = novaStyle.tone;
   document.getElementById("lengthSelect").value = novaStyle.length;
+  document.getElementById("voiceSelect").value = novaStyle.voice;
+  document.getElementById("voiceStatus").textContent = "";
   document.getElementById("stylePanel").classList.add("open");
 }
 function closeStylePanel() { document.getElementById("stylePanel").classList.remove("open"); }
 function saveStyle() {
   novaStyle = {
     tone: document.getElementById("toneSelect").value,
-    length: document.getElementById("lengthSelect").value
+    length: document.getElementById("lengthSelect").value,
+    voice: document.getElementById("voiceSelect").value
   };
   try { localStorage.setItem("nova-style-v1", JSON.stringify(novaStyle)); }
   catch (error) { console.warn("Could not save personality settings.", error); }
