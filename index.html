@@ -365,7 +365,7 @@ body {
       </label>
       <label>Voice
         <select id="voiceSelect" onchange="saveStyle()">
-          <option value="asteria">Asteria (female)</option><option value="luna">Luna (female)</option><option value="athena">Athena (female, British)</option>
+          <option value="asteria">Asteria (female)</option><option value="luna">Luna (female)</option><option value="stella">Stella (soft &amp; soothing)</option><option value="athena">Athena (female, British)</option>
           <option value="orion">Orion (male)</option><option value="arcas">Arcas (male)</option><option value="helios">Helios (male, British)</option>
         </select>
       </label>
@@ -401,6 +401,7 @@ body {
 
     <footer class="bottom">
    <div id="imagePreview" style="display:none;max-width:800px;margin:0 auto 8px;color:#cdb7e8;font-size:12px"></div>
+   <div id="editBar" style="display:none;max-width:800px;margin:0 auto 8px;color:#cdb7e8;font-size:12px">Editing your last message <button type="button" onclick="cancelEdit()" style="background:#342447;color:#eee4fa;border:1px solid #614a79;border-radius:7px;padding:4px 8px">Cancel</button></div>
    <div class="input-area">
   <input id="input" type="text" placeholder="Message Nova..." autocomplete="off">
   <input id="imageInput" type="file" accept="image/*" hidden onchange="handleImageSelection(event)">
@@ -408,6 +409,7 @@ body {
   <button id="attachImage" type="button" onclick="document.getElementById('imageInput').click()" title="Attach an image" style="padding:10px 12px">＋</button>
   <button id="attachFile" type="button" onclick="document.getElementById('fileInput').click()" title="Attach a PDF or text document" style="padding:10px 12px">📄</button>
   <button id="mic" type="button" onclick="toggleVoice()" title="Speak to Nova">🎙️</button>
+  <button id="talk" type="button" onclick="toggleConversation()" title="Talk hands-free with Nova">Talk</button>
   <button id="voiceReply" type="button" onclick="toggleVoiceReplies()" title="Turn spoken replies on or off">Voice off</button>
   <button id="send" onclick="handleSendButton()">Send ↑</button>
 </div>
@@ -567,6 +569,7 @@ function renderHistory() {
   history.innerHTML = "";
 
   [...chats].reverse()
+    .sort((a, b) => Boolean(b.pinned) - Boolean(a.pinned))
     .filter(chat => !query ||
       (chat.title || "").toLowerCase().includes(query) ||
       chat.messages.some(m => (m.text || "").toLowerCase().includes(query)))
@@ -575,8 +578,9 @@ function renderHistory() {
       item.className = "history-item" + (chat.id === currentId ? " active" : "");
       item.onclick = () => openChat(chat.id);
       const title = document.createElement("span");
-      title.textContent = chat.title || "New chat";
+      title.textContent = (chat.pinned ? "📌 " : "") + (chat.title || "New chat");
       item.append(title,
+        smallButton(chat.pinned ? "Unpin" : "Pin", chat.pinned ? "Unpin chat" : "Pin chat", () => { chat.pinned = !chat.pinned; save(); }),
         smallButton("✎", "Rename chat", () => renameChat(chat.id)),
         smallButton("✕", "Delete chat", () => deleteChat(chat.id)));
       history.appendChild(item);
@@ -689,7 +693,15 @@ function renderChat() {
   if (!chat) return;
   chat.messages.forEach((message, index) => {
     addBubble(message.role, message.text, message.imageData || null, message.fileName || null, message.sources || [], message.searchSuggestions || "", message.fileUnavailableAfterReload === true);
-    if (message.role !== "assistant") return;
+    if (message.role === "user") {
+      if (!waiting && index === chat.messages.map(m => m.role).lastIndexOf("user")) {
+        const tools = document.createElement("div");
+        tools.className = "actions";
+        tools.appendChild(smallButton("Edit", "Edit this message", () => startEdit(chat, message)));
+        list.lastChild.querySelector(".message-content").appendChild(tools);
+      }
+      return;
+    }
     const actions = document.createElement("div");
     actions.className = "actions";
     actions.appendChild(smallButton("Copy", "Copy reply", button => {
@@ -721,6 +733,36 @@ function showPending() {
   pending.id = "pending";
 }
 
+let editing = null;
+
+function startEdit(chat, message) {
+  editing = { chat, message };
+  const input = document.getElementById("input");
+  input.value = message.text || "";
+  document.getElementById("editBar").style.display = "block";
+  input.focus();
+}
+
+function cancelEdit() {
+  if (!editing) return;
+  editing = null;
+  document.getElementById("input").value = "";
+  document.getElementById("editBar").style.display = "none";
+}
+
+// Replaces the edited message and its reply, keeping any attachment.
+function sendEdit() {
+  const { chat, message } = editing;
+  const text = document.getElementById("input").value.trim();
+  const index = chat.messages.indexOf(message);
+  const hasAttachment = message.imageData || message.fileName;
+  if (index < 0 || (!text && !hasAttachment)) return;
+  cancelEdit();
+  chat.messages.splice(index, chat.messages.length - index, { ...message, text });
+  captureMemory(text);
+  requestReply(chat);
+}
+
 function retry(chat) {
   if (waiting) return;
   if (chat.messages[chat.messages.length - 1].role === "assistant") chat.messages.pop();
@@ -728,6 +770,8 @@ function retry(chat) {
 }
 
 function newChat() {
+  cancelEdit();
+  endConversation();
   currentId = null;
   stopNovaAudio();
   document.getElementById("messages").innerHTML = "";
@@ -737,6 +781,8 @@ function newChat() {
 }
 
 function openChat(id) {
+  cancelEdit();
+  if (id !== currentId) endConversation();
   currentId = id;
   if (!chats.some(c => c.id === id)) return;
 
@@ -821,6 +867,7 @@ async function sendMessage() {
   const send = document.getElementById("send");
   const text = input.value.trim();
 
+  if (editing && !waiting) { sendEdit(); return; }
   if ((!text && !selectedImage && !selectedFile) || waiting) return;
 
   input.value = "";
@@ -864,7 +911,7 @@ async function sendMessage() {
 }
 
 function handleSendButton() {
-  if (waiting) controller.abort();
+  if (waiting) { endConversation(); controller.abort(); }
   else sendMessage();
 }
 
@@ -1017,12 +1064,13 @@ async function requestReply(chat) {
   if (!chats.includes(chat)) return; // deleted while waiting
   chat.messages.push(reply);
   save();
-  if (currentId !== chat.id) { renderChat(); return; }
+  if (currentId !== chat.id) { endConversation(); renderChat(); return; }
   const follow = nearBottom();
   renderChat();
   if (follow) scrollBottom();
   input.focus();
-  if (!reply.isError) speakText(reply.text);
+  if (reply.isError) endConversation();
+  else speakText(reply.text).then(finished => { if (finished) listenAgain(); });
 }
 
 document.getElementById("input").addEventListener("keydown", event => {
@@ -1052,6 +1100,7 @@ function toggleVoice() {
     recognition.interimResults = false;
 
     recognition.onresult = event => {
+      heardSpeech = true;
       const transcript =
         event.results[0][0].transcript;
 
@@ -1063,11 +1112,14 @@ function toggleVoice() {
 
     recognition.onerror = event => {
       console.error("Voice error:", event.error);
+      if (handsFree) endConversation("Conversation paused. Tap Talk to continue.");
       isListening = false;
       document.getElementById("mic").textContent = "🎙️";
     };
 
     recognition.onend = () => {
+      // Silence ends the conversation so the mic doesn't keep reopening.
+      if (handsFree && isListening && !heardSpeech) endConversation("Conversation paused. Tap Talk to continue.");
       isListening = false;
       document.getElementById("mic").textContent = "🎙️";
     };
@@ -1101,6 +1153,56 @@ let novaAudio = null;
 let novaAudioUrl = null;
 let novaSpeechRequestId = 0;
 
+let handsFree = false;
+let heardSpeech = false;
+
+function toggleConversation() {
+  if (handsFree) {
+    endConversation();
+    stopNovaAudio();
+    return;
+  }
+  if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
+    alert("Voice recognition is not supported.");
+    return;
+  }
+  handsFree = true;
+  updateTalkButton();
+  heardSpeech = false;
+  if (!isListening) toggleVoice();
+}
+
+function endConversation(message) {
+  if (!handsFree) return;
+  handsFree = false;
+  updateTalkButton();
+  if (isListening) {
+    isListening = false;
+    recognition.abort();
+    document.getElementById("mic").textContent = "🎙️";
+  }
+  if (message) showVoiceNotice(message);
+}
+
+function updateTalkButton() {
+  const button = document.getElementById("talk");
+  button.textContent = handsFree ? "End talk" : "Talk";
+  button.classList.toggle("voice-active", handsFree);
+}
+
+function listenAgain() {
+  if (!handsFree || waiting || isListening) return;
+  heardSpeech = false;
+  try {
+    recognition.start();
+    isListening = true;
+    document.getElementById("mic").textContent = "⏹️";
+  } catch (error) {
+    console.error(error);
+    endConversation("Tap Talk to continue.");
+  }
+}
+
 function stopNovaAudio() {
   novaSpeechRequestId++;
   if (novaAudio) {
@@ -1115,7 +1217,7 @@ function stopNovaAudio() {
 }
 
 function speakWithDeviceVoice(text) {
-  if (!("speechSynthesis" in window)) return;
+  if (!("speechSynthesis" in window)) return Promise.resolve(false);
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = "en-US";
   utterance.rate = 0.9;
@@ -1128,8 +1230,11 @@ function speakWithDeviceVoice(text) {
   );
   const fallbackVoice = voices.find(voice => voice.lang === "en-US");
   utterance.voice = preferredVoice || fallbackVoice || null;
-  utterance.onerror = event => console.error("Nova device voice error:", event.error);
-  window.speechSynthesis.speak(utterance);
+  return new Promise(resolve => {
+    utterance.onend = () => resolve(true);
+    utterance.onerror = event => { console.error("Nova device voice error:", event.error); resolve(false); };
+    window.speechSynthesis.speak(utterance);
+  });
 }
 
 // iPhones only let audio play if the player was started by a tap,
@@ -1175,6 +1280,8 @@ function playAudio(data, requestId) {
     novaPlayer.onpause = () => done();
     novaPlayer.onerror = () => done(new Error("Audio playback failed."));
     novaPlayer.src = novaAudioUrl;
+    // The soothing voice is played a little slower.
+    novaPlayer.playbackRate = novaStyle.voice === "stella" ? 0.88 : 1;
     novaPlayer.play().catch(done);
   });
 }
@@ -1211,11 +1318,12 @@ async function speakText(text, preview = false) {
       await playAudio(data, requestId);
       if (!wanted()) return;
     }
+    return true;
   } catch (error) {
     console.warn("Nova natural voice unavailable:", error);
     if (!wanted()) return;
     showVoiceNotice("Natural voice didn't work: " + error.message);
-    if (!preview) speakWithDeviceVoice(pieces.slice(index).join(" "));
+    if (!preview) return speakWithDeviceVoice(pieces.slice(index).join(" "));
   }
 }
 
@@ -1233,7 +1341,7 @@ function updateVoiceButton(){
 function toggleVoiceReplies(){
   voiceReplyEnabled=!voiceReplyEnabled;
   if(voiceReplyEnabled) unlockAudio();
-  if(!voiceReplyEnabled) stopNovaAudio();
+  if(!voiceReplyEnabled) { endConversation(); stopNovaAudio(); }
   updateVoiceButton();
 }
 function renderMemories(){
