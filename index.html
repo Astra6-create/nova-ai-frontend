@@ -340,6 +340,14 @@ body {
 @keyframes ripple { 0% { transform: scale(1); opacity: .7; } 100% { transform: scale(1.7); opacity: 0; } }
 @keyframes speak { 25% { transform: scale(1.12, 1.04); } 50% { transform: scale(.97, 1.02); } 75% { transform: scale(1.06, 1.11); } }
 @media (prefers-reduced-motion: reduce) { .orb, .orb::before, .orb::after { animation: none !important; } }
+.history-item { flex-wrap: wrap; }
+.history-item .chat-menu { flex-basis: 100%; display: flex; gap: 6px; padding-top: 4px; }
+.history-item .more { font-size: 18px; line-height: 1; border-color: transparent; padding: 4px 10px; }
+.history-group { color: #998ba9; font-size: 12px; padding: 12px 12px 4px; flex-shrink: 0; }
+.input-area { gap: 8px; }
+.input-area button, .input-area button:not(#send) { height: 44px; min-width: 44px; padding: 0 15px; }
+.input-area button:not(#send) { background: #342447; color: #eee4fa; border: 1px solid #614a79; }
+.talk-caption { max-width: 340px; min-height: 48px; max-height: 120px; overflow-y: auto; text-align: center; color: #a99bb9; padding: 0 16px; line-height: 1.5; }
 </style>
 </head>
 
@@ -395,6 +403,7 @@ body {
   <div class="talk-screen" id="talkScreen" role="dialog" aria-modal="true" aria-label="Voice conversation">
     <button type="button" class="orb" onclick="interruptNova()" aria-label="Interrupt Nova"></button>
     <div class="talk-status" id="talkStatus" role="status"></div>
+    <div class="talk-caption" id="talkCaption" aria-live="polite"></div>
     <button type="button" class="talk-end" onclick="toggleConversation()">End</button>
   </div>
 
@@ -413,10 +422,7 @@ body {
         <h1 id="greeting">Hey, I'm Nova.</h1>
         <p>Your personal AI assistant. Ask me anything, explore ideas, or just have a conversation.</p>
 
-        <div class="suggestions">
-          <button class="suggestion" onclick="suggest('Explain something interesting to me')">Explain something</button>
-          <button class="suggestion" onclick="suggest('Give me a creative idea')">Creative ideas</button>
-          <button class="suggestion" onclick="suggest('Tell me an interesting fact')">Interesting facts</button>
+        <div class="suggestions" id="suggestions">
         </div>
       </div>
 
@@ -585,26 +591,61 @@ function closeSidebar() {
   document.getElementById("overlay").classList.remove("show");
 }
 
+let openMenuId = null;
+
+// Older chats have no "updated" time, but their id is when they were created.
+function chatTime(chat) { return chat.updated || Number(chat.id) || 0; }
+
+function chatGroup(chat) {
+  if (chat.pinned) return "Pinned";
+  const today = new Date().setHours(0, 0, 0, 0);
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const time = chatTime(chat);
+  return time >= today ? "Today" : time >= yesterday.getTime() ? "Yesterday" : "Older";
+}
+
 function renderHistory() {
   const history = document.getElementById("history");
   const query = document.getElementById("historySearch").value.trim().toLowerCase();
   history.innerHTML = "";
+  let group = "";
 
-  [...chats].reverse()
-    .sort((a, b) => Boolean(b.pinned) - Boolean(a.pinned))
+  [...chats]
+    .sort((a, b) => Boolean(b.pinned) - Boolean(a.pinned) || chatTime(b) - chatTime(a))
     .filter(chat => !query ||
       (chat.title || "").toLowerCase().includes(query) ||
       chat.messages.some(m => (m.text || "").toLowerCase().includes(query)))
     .forEach(chat => {
+      if (chatGroup(chat) !== group) {
+        group = chatGroup(chat);
+        const heading = document.createElement("div");
+        heading.className = "history-group";
+        heading.textContent = group;
+        history.appendChild(heading);
+      }
       const item = document.createElement("div");
       item.className = "history-item" + (chat.id === currentId ? " active" : "");
       item.onclick = () => openChat(chat.id);
       const title = document.createElement("span");
-      title.textContent = (chat.pinned ? "📌 " : "") + (chat.title || "New chat");
-      item.append(title,
-        smallButton(chat.pinned ? "Unpin" : "Pin", chat.pinned ? "Unpin chat" : "Pin chat", () => { chat.pinned = !chat.pinned; save(); }),
-        smallButton("✎", "Rename chat", () => renameChat(chat.id)),
-        smallButton("✕", "Delete chat", () => deleteChat(chat.id)));
+      title.textContent = chat.title || "New chat";
+      const more = smallButton("⋯", "Chat options", () => {
+        openMenuId = openMenuId === chat.id ? null : chat.id;
+        renderHistory();
+      });
+      more.className = "more";
+      more.setAttribute("aria-expanded", String(openMenuId === chat.id));
+      item.append(title, more);
+      if (openMenuId === chat.id) {
+        const menu = document.createElement("div");
+        menu.className = "chat-menu";
+        menu.onclick = event => event.stopPropagation();
+        menu.append(
+          smallButton(chat.pinned ? "Unpin" : "Pin", chat.pinned ? "Unpin chat" : "Pin chat", () => { openMenuId = null; chat.pinned = !chat.pinned; save(); }),
+          smallButton("Rename", "Rename chat", () => { openMenuId = null; renameChat(chat.id); renderHistory(); }),
+          smallButton("Delete", "Delete chat", () => deleteChat(chat.id)));
+        item.appendChild(menu);
+      }
       history.appendChild(item);
     });
 }
@@ -731,6 +772,9 @@ function renderChat() {
         .then(() => button.textContent = "Copied")
         .catch(() => button.textContent = "Couldn't copy");
     }));
+    if (!message.isError) {
+      actions.appendChild(smallButton("Read aloud", "Read this reply aloud", button => readAloud(message.text, button)));
+    }
     if (index === chat.messages.length - 1 && !waiting) {
       actions.appendChild(smallButton("Retry", "Try this reply again", () => retry(chat)));
     }
@@ -781,8 +825,28 @@ function sendEdit() {
   if (index < 0 || (!text && !hasAttachment)) return;
   cancelEdit();
   chat.messages.splice(index, chat.messages.length - index, { ...message, text });
+  chat.updated = Date.now();
   captureMemory(text);
   requestReply(chat);
+}
+
+let readingButton = null;
+
+function readAloud(text, button) {
+  const stopping = button === readingButton;
+  if (readingButton) readingButton.textContent = "Read aloud";
+  readingButton = null;
+  stopNovaAudio();
+  if (stopping) return;
+  endConversation();
+  unlockAudio();
+  readingButton = button;
+  button.textContent = "Stop reading";
+  speakText(text, true).finally(() => {
+    if (readingButton !== button) return;
+    readingButton = null;
+    button.textContent = "Read aloud";
+  });
 }
 
 function retry(chat) {
@@ -792,6 +856,7 @@ function retry(chat) {
 }
 
 function newChat() {
+  showSuggestions();
   updateGreeting();
   cancelEdit();
   endConversation();
@@ -924,6 +989,7 @@ async function sendMessage() {
     if (file.text) userMessage.fileText = file.text;
   }
   chat.messages.push(userMessage);
+  chat.updated = Date.now();
   captureMemory(text);
   selectedImage = null;
   selectedFile = null;
@@ -1109,6 +1175,19 @@ let recognition = null;
 let isListening = false;
 let voiceReplyEnabled = false;
 
+let unsentSpeech = "";
+
+function showCaption(text) {
+  document.getElementById("talkCaption").textContent = text;
+}
+
+function sendSpeech() {
+  if (!unsentSpeech.trim()) return;
+  document.getElementById("input").value = unsentSpeech;
+  unsentSpeech = "";
+  sendMessage();
+}
+
 function toggleVoice() {
   const SpeechRecognition =
     window.SpeechRecognition ||
@@ -1124,17 +1203,15 @@ function toggleVoice() {
 
     recognition.lang = "en-US";
     recognition.continuous = false;
-    recognition.interimResults = false;
+    recognition.interimResults = true;
 
     recognition.onresult = event => {
       heardSpeech = true;
-      const transcript =
-        event.results[0][0].transcript;
-
-      document.getElementById("input").value =
-        transcript;
-
-      sendMessage();
+      const results = Array.from(event.results);
+      unsentSpeech = results.map(result => result[0].transcript).join("");
+      showCaption(unsentSpeech);
+      if (results[results.length - 1].isFinal) sendSpeech();
+      else document.getElementById("input").value = unsentSpeech;
     };
 
     recognition.onerror = event => {
@@ -1144,6 +1221,8 @@ function toggleVoice() {
           };
 
     recognition.onend = () => {
+      // Some browsers end without marking the last words as final.
+      sendSpeech();
       // Silence ends the conversation so the mic doesn't keep reopening.
       if (handsFree && isListening && !heardSpeech) endConversation("Conversation paused. Tap Talk to continue.");
       isListening = false;
@@ -1201,6 +1280,9 @@ function toggleConversation() {
 function endConversation(message) {
   if (!handsFree) return;
   handsFree = false;
+  if (unsentSpeech) document.getElementById("input").value = "";
+  unsentSpeech = "";
+  showCaption("");
   updateTalkButton();
   if (isListening) {
     isListening = false;
@@ -1235,6 +1317,7 @@ function updateTalkButton() {
 
 function listenAgain() {
   if (!handsFree || waiting || isListening) return;
+  showCaption("");
   heardSpeech = false;
   try {
     recognition.start();
@@ -1630,6 +1713,37 @@ async function exportChats() {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
+
+const SUGGESTIONS = [
+  ["Explain something", "Explain something interesting to me"],
+  ["Creative ideas", "Give me a creative idea"],
+  ["Interesting facts", "Tell me an interesting fact"],
+  ["Play trivia", "Ask me a trivia question and wait for my answer"],
+  ["Tell a story", "Tell me a short story with a surprise ending"],
+  ["Riddle me", "Give me a riddle and don't tell me the answer yet"],
+  ["Space", "Tell me something amazing about space"],
+  ["Would you rather", "Ask me a fun would-you-rather question"],
+  ["Plan my day", "Help me plan my day. Ask me what I need to get done."],
+  ["Teach me a word", "Teach me an interesting word and use it in a sentence"],
+  ["Quick recipe", "Suggest a quick, easy recipe"],
+  ["Make me laugh", "Tell me a clever joke"]
+];
+
+function showSuggestions() {
+  const box = document.getElementById("suggestions");
+  box.innerHTML = "";
+  const pool = [...SUGGESTIONS];
+  for (let i = 0; i < 3; i++) {
+    const [label, prompt] = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "suggestion";
+    button.textContent = label;
+    button.onclick = () => suggest(prompt);
+    box.appendChild(button);
+  }
+}
+showSuggestions();
 
 // Uses the device's clock.
 function updateGreeting() {
