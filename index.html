@@ -348,6 +348,13 @@ body {
 .input-area button, .input-area button:not(#send) { height: 44px; min-width: 44px; padding: 0 15px; }
 .input-area button:not(#send) { background: #342447; color: #eee4fa; border: 1px solid #614a79; }
 .talk-caption { max-width: 340px; min-height: 48px; max-height: 120px; overflow-y: auto; text-align: center; color: #a99bb9; padding: 0 16px; line-height: 1.5; }
+.followups { display: flex; flex-wrap: wrap; gap: 8px; max-width: 800px; margin: -8px auto 20px; padding-left: 42px; }
+.followups button { background: #21182e; color: #e2d5f3; border: 1px solid #4a385e; border-radius: 16px; padding: 7px 12px; font-size: 13px; cursor: pointer; }
+.preview-screen { display: none; position: fixed; inset: 0; z-index: 25; background: #100d1c; flex-direction: column; }
+.preview-screen.open { display: flex; }
+.preview-bar { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; }
+.preview-bar button { background: #342447; color: white; border: 1px solid #614a79; border-radius: 10px; padding: 8px 16px; cursor: pointer; }
+.preview-screen iframe { flex: 1; width: 100%; border: 0; background: white; }
 </style>
 </head>
 
@@ -405,6 +412,10 @@ body {
     <div class="talk-status" id="talkStatus" role="status"></div>
     <div class="talk-caption" id="talkCaption" aria-live="polite"></div>
     <button type="button" class="talk-end" onclick="toggleConversation()">End</button>
+  </div>
+
+  <div class="preview-screen" id="previewScreen" role="dialog" aria-modal="true" aria-label="App preview">
+    <div class="preview-bar"><span>App preview</span><button type="button" onclick="closePreview()">Close</button></div>
   </div>
 
   <main class="main">
@@ -772,13 +783,21 @@ function renderChat() {
         .then(() => button.textContent = "Copied")
         .catch(() => button.textContent = "Couldn't copy");
     }));
-    if (!message.isError) {
+    const html = !message.isError && htmlIn(message.text);
+    if (html) actions.appendChild(smallButton("▶ Run app", "Run this app", () => openPreview(html)));
+    if (message.imageData) {
+      actions.appendChild(smallButton("Save image", "Save this image", () => saveImage(message.imageData)));
+    }
+    if (!message.isError && !message.imageData) {
       actions.appendChild(smallButton("Read aloud", "Read this reply aloud", button => readAloud(message.text, button)));
     }
     if (index === chat.messages.length - 1 && !waiting) {
       actions.appendChild(smallButton("Retry", "Try this reply again", () => retry(chat)));
     }
     list.lastChild.querySelector(".message-content").appendChild(actions);
+    if (index === chat.messages.length - 1 && !waiting && !message.isError) {
+      list.appendChild(followUps(message));
+    }
   });
   if (waiting && pendingChatId === currentId) showPending();
 }
@@ -847,6 +866,90 @@ function readAloud(text, button) {
     readingButton = null;
     button.textContent = "Read aloud";
   });
+}
+
+// Quick replies under the latest answer.
+function followUps(message) {
+  const choices = message.imageData
+    ? [["Another one", "Draw another version of " + message.imagePrompt]]
+    : htmlIn(message.text)
+      ? [["Make it prettier", "Make that app look nicer. Send the whole file again."], ["Add a feature", "Add one fun feature to that app. Send the whole file again."]]
+      : [["Explain more", "Explain that in more detail."], ["Make it shorter", "Make that shorter."], ["Give an example", "Give me an example."]];
+  const row = document.createElement("div");
+  row.className = "followups";
+  choices.forEach(([label, prompt]) => {
+    row.appendChild(smallButton(label, label, () => {
+      if (waiting) return;
+      cancelEdit();
+      suggest(prompt);
+    }));
+  });
+  return row;
+}
+
+function htmlIn(text) {
+  const match = (text || "").match(/```html[^\n]*\n([\s\S]*?)\n```/i);
+  return match ? match[1] : "";
+}
+
+// The app runs in a sandbox: it can't read your chats or reach the network.
+function openPreview(html) {
+  closePreview();
+  stopNovaAudio();
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.title = "App preview";
+  frame.srcdoc = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data: blob:">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">' + html;
+  const screen = document.getElementById("previewScreen");
+  screen.appendChild(frame);
+  screen.classList.add("open");
+}
+
+function closePreview() {
+  const screen = document.getElementById("previewScreen");
+  screen.querySelector("iframe")?.remove();
+  screen.classList.remove("open");
+}
+
+// "Draw a cat", "make me a picture of...", and so on.
+function imageRequest(text) {
+  const ask = text.trim().replace(/^(hey |ok |okay )?(nova[, ]+)?((can|could) you |please )*/i, "");
+  const draws = /^(draw|paint|sketch|illustrate)\b(?! (up|on|from|a conclusion|the line))/i.test(ask);
+  const makes = /^(create|generate|make|design)( me)? (an? |some |another )?([\w-]+ ){0,3}?(image|picture|photo|drawing|illustration|painting|wallpaper|artwork|logo)s?\b(?! (app|game|editor|viewer|gallery|slider))/i.test(ask);
+  return draws || makes ? ask : "";
+}
+
+// Shrinks the picture so it doesn't fill the browser's storage.
+function shrinkImage(dataUrl) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => {
+      const scale = Math.min(1, 768 / Math.max(image.width, image.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(image.width * scale);
+      canvas.height = Math.round(image.height * scale);
+      canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL("image/jpeg", 0.82));
+    };
+    image.onerror = () => reject(new Error("The picture couldn't be opened."));
+    image.src = dataUrl;
+  });
+}
+
+async function saveImage(dataUrl) {
+  const bytes = Uint8Array.from(atob(dataUrl.split(",")[1]), c => c.charCodeAt(0));
+  const file = new File([bytes], "nova-image.jpg", { type: "image/jpeg" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; }
+    catch (error) { if (error.name === "AbortError") return; }
+  }
+  const link = document.createElement("a");
+  link.href = dataUrl;
+  link.download = file.name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
 }
 
 function retry(chat) {
@@ -1078,7 +1181,26 @@ async function requestReply(chat) {
   scrollBottom();
 
   let reply = null;
+  const last = chat.messages[chat.messages.length - 1];
+  const drawing = !last.imageData && !last.fileName ? imageRequest(last.text || "") : "";
   try {
+    if (drawing) {
+      const response = await fetch(WORKER_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({ imagePrompt: drawing })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Image creation failed.");
+      if (!data.image) throw new Error("No picture came back.");
+      reply = {
+        role: "assistant",
+        text: "Here's your picture.",
+        imageData: await shrinkImage("data:" + data.mimeType + ";base64," + data.image),
+        imagePrompt: drawing.replace(/^(draw|paint|sketch|illustrate)( me)? |^another version of /i, "").replace(/^another version of /i, "")
+      };
+    } else {
     const response = await fetch(WORKER_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1087,8 +1209,8 @@ async function requestReply(chat) {
         // Error notices are shown to the user but not sent back to the model.
         messages: chat.messages.filter(m => !m.isError).slice(-20).map(message => ({
           role: message.role,
-          content: message.text || "",
-          ...(message.imageData ? {
+          content: message.imagePrompt ? "[You made a picture of: " + message.imagePrompt + "]" : message.text || "",
+          ...(message.imageData && message.role === "user" ? {
             image: {
               mimeType: message.imageMimeType || "image/jpeg",
               data: message.imageData.split(",")[1]
@@ -1127,6 +1249,7 @@ async function requestReply(chat) {
       sources: Array.isArray(data.sources) ? data.sources : [],
       searchSuggestions: data.searchSuggestions || ""
     };
+    }
   } catch (error) {
     const stopped = error.name === "AbortError";
     if (partialReply) {
@@ -1726,7 +1849,9 @@ const SUGGESTIONS = [
   ["Plan my day", "Help me plan my day. Ask me what I need to get done."],
   ["Teach me a word", "Teach me an interesting word and use it in a sentence"],
   ["Quick recipe", "Suggest a quick, easy recipe"],
-  ["Make me laugh", "Tell me a clever joke"]
+  ["Make me laugh", "Tell me a clever joke"],
+  ["Draw something", "Draw a cozy cabin in the snow at night"],
+  ["Make a game", "Make me a simple tap game I can play"]
 ];
 
 function showSuggestions() {
