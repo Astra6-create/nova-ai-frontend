@@ -324,7 +324,7 @@ body {
 .side-actions { margin-top: auto; display: grid; gap: 8px; padding-top: 12px; }
 .side-actions .new-chat { margin: 0; }
 .memory-card label { display: block; margin: 14px 0; font-size: 14px; }
-.memory-card select { width: 100%; margin-top: 6px; padding: 10px; font-size: 16px; background: #100d1c; color: white; border: 1px solid #59436f; border-radius: 9px; }
+.memory-card select, .memory-card label input { width: 100%; margin-top: 6px; padding: 10px; font-size: 16px; background: #100d1c; color: white; border: 1px solid #59436f; border-radius: 9px; }
 .talk-screen { display: none; position: fixed; inset: 0; z-index: 30; background: radial-gradient(circle at center, #2a1b45, #0b0814 70%); flex-direction: column; align-items: center; justify-content: center; gap: 42px; }
 .talk-screen.open { display: flex; }
 .orb { width: 170px; height: 170px; border-radius: 50%; border: 0; cursor: pointer; position: relative; background: radial-gradient(circle at 35% 30%, #f0e2ff, #a77be8 45%, #5b3a94); box-shadow: 0 0 60px #a77be888; }
@@ -372,6 +372,9 @@ body {
   <div class="memory-panel" id="stylePanel" onclick="if(event.target===this)closeStylePanel()">
     <section class="memory-card" role="dialog" aria-modal="true" aria-labelledby="styleTitle">
       <div class="memory-head"><h2 id="styleTitle">✦ Personality &amp; voice</h2><button type="button" onclick="closeStylePanel()" aria-label="Close personality settings">✕</button></div>
+      <label>Your name
+        <input id="nameInput" type="text" maxlength="30" autocomplete="off" oninput="saveStyle(); updateGreeting()">
+      </label>
       <label>Tone
         <select id="toneSelect" onchange="saveStyle()"><option value="default">Default (friendly)</option><option value="casual">Casual</option><option value="professional">Professional</option><option value="playful">Playful</option></select>
       </label>
@@ -407,7 +410,7 @@ body {
     <section class="chat" id="chat">
       <div class="welcome" id="welcome">
         <div class="logo">✦</div>
-        <h1>Hey, I'm Nova.</h1>
+        <h1 id="greeting">Hey, I'm Nova.</h1>
         <p>Your personal AI assistant. Ask me anything, explore ideas, or just have a conversation.</p>
 
         <div class="suggestions">
@@ -789,6 +792,7 @@ function retry(chat) {
 }
 
 function newChat() {
+  updateGreeting();
   cancelEdit();
   endConversation();
   currentId = null;
@@ -1579,7 +1583,7 @@ function handleFileSelection(event) {
   else reader.readAsText(file);
 }
 
-let novaStyle = { tone: "default", length: "default", voice: "asteria" };
+let novaStyle = { tone: "default", length: "default", voice: "asteria", name: "Vincent" };
 try {
   novaStyle = { ...novaStyle, ...JSON.parse(localStorage.getItem("nova-style-v1")) };
 } catch {}
@@ -1589,6 +1593,7 @@ function openStylePanel() {
   document.getElementById("toneSelect").value = novaStyle.tone;
   document.getElementById("lengthSelect").value = novaStyle.length;
   document.getElementById("voiceSelect").value = novaStyle.voice;
+  document.getElementById("nameInput").value = novaStyle.name;
   document.getElementById("voiceStatus").textContent = "";
   document.getElementById("stylePanel").classList.add("open");
 }
@@ -1597,7 +1602,8 @@ function saveStyle() {
   novaStyle = {
     tone: document.getElementById("toneSelect").value,
     length: document.getElementById("lengthSelect").value,
-    voice: document.getElementById("voiceSelect").value
+    voice: document.getElementById("voiceSelect").value,
+    name: document.getElementById("nameInput").value.trim().slice(0, 30)
   };
   try { localStorage.setItem("nova-style-v1", JSON.stringify(novaStyle)); }
   catch (error) { console.warn("Could not save personality settings.", error); }
@@ -1624,6 +1630,15 @@ async function exportChats() {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
+
+// Uses the device's clock.
+function updateGreeting() {
+  const hour = new Date().getHours();
+  const time = hour >= 5 && hour < 12 ? "Morning" : hour >= 12 && hour < 17 ? "Afternoon" : "Evening";
+  document.getElementById("greeting").textContent = time + (novaStyle.name ? ", " + novaStyle.name : "");
+}
+updateGreeting();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) updateGreeting(); });
 
 syncMemoriesFromServer();
 
