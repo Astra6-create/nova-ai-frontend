@@ -794,6 +794,12 @@ function renderChat() {
     if (index === chat.messages.length - 1 && !waiting) {
       actions.appendChild(smallButton("Retry", "Try this reply again", () => retry(chat)));
     }
+    if (message.coder) {
+      const label = document.createElement("div");
+      label.style.cssText = "font-size:11px;color:#998ba9;margin-top:8px";
+      label.textContent = message.coder === "strong" ? "⚡ Coding model" : "Coding model was busy, so the everyday model answered";
+      list.lastChild.querySelector(".message-content").appendChild(label);
+    }
     list.lastChild.querySelector(".message-content").appendChild(actions);
     if (index === chat.messages.length - 1 && !waiting && !message.isError) {
       list.appendChild(followUps(message));
@@ -1161,7 +1167,7 @@ async function readStream(response, chat) {
     }
     await new Promise(resolve => setTimeout(resolve, 30));
   }
-  return { reply: partialReply, sources: final.sources, searchSuggestions: final.searchSuggestions };
+  return { reply: partialReply, coder: final.coder, sources: final.sources, searchSuggestions: final.searchSuggestions };
 }
 
 async function requestReply(chat) {
@@ -1247,7 +1253,8 @@ async function requestReply(chat) {
       role: "assistant",
       text: data.reply,
       sources: Array.isArray(data.sources) ? data.sources : [],
-      searchSuggestions: data.searchSuggestions || ""
+      searchSuggestions: data.searchSuggestions || "",
+      coder: data.coder || ""
     };
     }
   } catch (error) {
